@@ -1,140 +1,264 @@
 package app.lumen.player.ui.pages
 
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.content.ContextCompat
 import app.lumen.player.BuildConfig
+import app.lumen.player.R
 import app.lumen.player.engine.PlayerMode
 import app.lumen.player.jellyfin.JellyfinApi
 import app.lumen.player.ui.Dialogs
 import app.lumen.player.ui.MainActivity
 import app.lumen.player.ui.PanelBuilder
+import app.lumen.player.ui.TvScrollView
 import app.lumen.player.util.Prefs
 import app.lumen.player.util.SecureStore
 import app.lumen.player.util.Ui
+import java.util.Locale
 import kotlin.math.roundToInt
 
-/** All options: account, appearance (sizes), playback, subtitles, audio and Li'Server. */
+/**
+ * All options, in two columns: the sections on the left (moving through them shows each one right
+ * away), and a short, compact list of rows for the chosen section on the right.
+ */
 class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = false) : Page(host) {
-	private val scroll = app.lumen.player.ui.TvScrollView(host)
-	private val list = LinearLayout(host).apply {
-		orientation = LinearLayout.VERTICAL
-		setPadding(Ui.dp(host, 26), Ui.dp(host, 24), Ui.dp(host, 44), Ui.dp(host, 80))
-	}
-	override val view: View = scroll
-	private val rows = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-	private val rowsBuilder = PanelBuilder(rows)
 	private val prefs: Prefs get() = host.prefs
 	private var appearanceChanged = false
+	private val handler = Handler(Looper.getMainLooper())
+
+	private val root = LinearLayout(host).apply {
+		orientation = LinearLayout.HORIZONTAL
+		clipChildren = false
+	}
+	override val view: View = root
+
+	// Left: the sections.
+	private val navScroll = TvScrollView(host)
+	private val nav = LinearLayout(host).apply {
+		orientation = LinearLayout.VERTICAL
+		setPadding(Ui.dp(host, 14), Ui.dp(host, 18), Ui.dp(host, 10), Ui.dp(host, 48))
+		clipChildren = false
+		clipToPadding = false
+	}
+	private val navRows = mutableMapOf<Section, View>()
+
+	// Right: the chosen section.
+	private val contentScroll = TvScrollView(host)
+	private val content = LinearLayout(host).apply {
+		orientation = LinearLayout.VERTICAL
+		val end = if (host.clockOverlay) 110 else 40
+		setPadding(Ui.dp(host, 18), Ui.dp(host, 18), Ui.dp(host, end), Ui.dp(host, 80))
+	}
+	private val sectionTitle = TextView(host).apply {
+		typeface = Ui.bold(host)
+		setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+		setTextColor(Ui.color(host, R.attr.lumenText))
+		setPadding(Ui.dp(host, 14), 0, 0, 0)
+	}
+	private val sectionAbout = TextView(host).apply {
+		setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+		setTextColor(Ui.color(host, R.attr.lumenText2))
+		setPadding(Ui.dp(host, 14), Ui.dp(host, 2), 0, Ui.dp(host, 6))
+	}
+	private val rows = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+	private val rowsBuilder = PanelBuilder(rows, compact = true)
 
 	init {
-		scroll.addView(list)
+		navScroll.addView(nav)
+		root.addView(navScroll, LinearLayout.LayoutParams(Ui.dp(host, 236), ViewGroup.LayoutParams.MATCH_PARENT))
+		// A thin line between the two columns.
+		root.addView(View(host).apply { setBackgroundColor(Ui.color(host, R.attr.lumenBorder)) },
+			LinearLayout.LayoutParams(Ui.dp(host, 1), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+				topMargin = Ui.dp(host, 24)
+				bottomMargin = Ui.dp(host, 24)
+			})
+		content.addView(sectionTitle)
+		content.addView(sectionAbout)
+		content.addView(rows)
+		contentScroll.addView(content)
+		root.addView(contentScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 	}
 
 	override fun onShow() = build()
 
 	override fun onHide() {
+		handler.removeCallbacksAndMessages(null)
 		if (appearanceChanged) host.restart()
 	}
 
-	override fun focusFirst(): Boolean = sectionPills[current]?.requestFocus() == true
+	override fun focusFirst(): Boolean = navRows[current]?.requestFocus() == true
+
+	/** BACK in the right column goes to the section list first (the rows use ◀ ▶ for their values). */
+	override fun onBack(): Boolean {
+		if (contentScroll.findFocus() == null) return false
+		navRows[current]?.requestFocus()
+		return true
+	}
+
+	override fun onKey(event: KeyEvent): Boolean {
+		// ▶ straight after moving in the list: open that section now, then go into it.
+		if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && nav.findFocus() != null) {
+			val waiting = pendingSection
+			if (waiting != null && waiting != current) {
+				handler.removeCallbacks(showPending)
+				showSection(waiting, focusList = true)
+				return true
+			}
+		}
+		return false
+	}
 
 	private fun appearance(change: () -> Unit) {
 		change()
 		appearanceChanged = true
 	}
 
-	/** Sections shown as tabs, so the list stays short and the remote never runs off the end. */
-	private enum class Section(val label: String) {
-		USERS("Users"), APPEARANCE("Appearance"), PLAYBACK("Playback"), SUBTITLES("Subtitles & audio"), LISERVER("Li'Server"), ABOUT("About")
+	private enum class Section(val label: String, val icon: Int, val group: String?, val about: String) {
+		USERS("Users & server", R.drawable.ic_person, null, "Who's watching, and which Jellyfin server"),
+		LOOK("Look", R.drawable.ic_cat_palette, "Appearance", "Theme, menu position, font and text size"),
+		HOME("Home & previews", R.drawable.ic_home, "Appearance", "Previews, the info window and the rows on Home"),
+		CARDS("Cards & sizes", R.drawable.ic_cat_stack, "Appearance", "Poster and tile sizes, zoom and the A–Z letters"),
+		MENU("Menu & icons", R.drawable.ic_tune, "Appearance", "Icon size, the sidebar and the menu items"),
+		PLAYBACK("Playback", R.drawable.ic_play, "Watching", "Player, picture, frame rate and seeking"),
+		SUBTITLES("Subtitles & audio", R.drawable.ic_subtitles, "Watching", "Languages, size and style"),
+		LISERVER("Li'Server", R.drawable.ic_download, "More", "The torrent screen and its sign-in"),
+		ABOUT("Updates & about", R.drawable.ic_refresh, "More", "Version, updates and older versions"),
 	}
 
-	private val sectionPills = mutableMapOf<Section, View>()
+	private var pendingSection: Section? = null
+	private val showPending = Runnable {
+		val waiting = pendingSection ?: return@Runnable
+		if (waiting != current && navRows[waiting]?.hasFocus() == true) showSection(waiting, focusList = false)
+	}
 
 	private fun build() {
-		list.removeAllViews()
-		list.addView(host.cards.heading("Settings", null, 40f))
-
-		// Updates first: one press away.
-		val updates = LinearLayout(host).apply {
-			orientation = LinearLayout.HORIZONTAL
-			gravity = android.view.Gravity.CENTER_VERTICAL
-			setPadding(Ui.dp(host, 6), Ui.dp(host, 14), 0, Ui.dp(host, 4))
-		}
-		updates.addView(android.widget.TextView(host).apply {
-			text = "Lolish's Project ${BuildConfig.VERSION_NAME}"
-			setTextColor(Ui.color(host, app.lumen.player.R.attr.lumenText2))
-			setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-			setPadding(0, 0, Ui.dp(host, 18), 0)
-		})
-		app.lumen.player.ui.Pills.create(updates, "Check for updates", app.lumen.player.R.drawable.ic_refresh).setOnClickListener { host.checkForUpdates() }
-		app.lumen.player.ui.Pills.create(updates, "Older versions", app.lumen.player.R.drawable.ic_replay).apply {
-			(layoutParams as LinearLayout.LayoutParams).marginEnd = Ui.dp(host, 12)
-			setOnClickListener { host.showOlderVersions() }
-		}
-		val auto = app.lumen.player.ui.Pills.create(updates, autoLabel())
-		auto.isSelected = prefs.autoUpdateCheck
-		auto.setOnClickListener {
-			prefs.autoUpdateCheck = !prefs.autoUpdateCheck
-			auto.text = autoLabel()
-			auto.isSelected = prefs.autoUpdateCheck
-		}
-		list.addView(updates)
-
-		// Section tabs
-		val tabs = LinearLayout(host).apply {
-			orientation = LinearLayout.HORIZONTAL
-			setPadding(Ui.dp(host, 6), Ui.dp(host, 16), 0, Ui.dp(host, 10))
-		}
-		val tabScroll = android.widget.HorizontalScrollView(host).apply {
-			isHorizontalScrollBarEnabled = false
-			clipToPadding = false
-			addView(tabs)
-		}
+		nav.removeAllViews()
+		navRows.clear()
 		if (BuildConfig.DEBUG) host.intent.getStringExtra("shot_section")?.let { name ->
-			Section.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { current = it }
+			current = Section.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+				?: if (name.equals("appearance", ignoreCase = true)) Section.LOOK else current
 		}
-		sectionPills.clear()
+		if (host.intent.getIntExtra(MainActivity.EXTRA_FOCUS_ROW, -1) >= 0) current = Section.LOOK
+
+		nav.addView(TextView(host).apply {
+			text = "Settings"
+			typeface = Ui.display(host)
+			setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+			setTextColor(Ui.color(host, R.attr.lumenText))
+			setPadding(Ui.dp(host, 12), 0, 0, 0)
+		})
+		nav.addView(TextView(host).apply {
+			text = "Lolish's Project ${BuildConfig.VERSION_NAME}"
+			setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+			setTextColor(Ui.color(host, R.attr.lumenText3))
+			setPadding(Ui.dp(host, 12), Ui.dp(host, 2), 0, Ui.dp(host, 6))
+		})
+		var group: String? = null
 		Section.entries.forEach { s ->
-			val pill = app.lumen.player.ui.Pills.create(tabs, s.label)
-			pill.isSelected = s == current
-			pill.setOnClickListener { showSection(s, focusList = true) }
-			sectionPills[s] = pill
+			if (s.group != group) {
+				group = s.group
+				s.group?.let { nav.addView(groupCaption(it)) }
+			}
+			navRows[s] = navRow(s)
 		}
-		list.addView(tabScroll)
-		list.addView(rows)
 		showSection(current, focusList = false)
 	}
 
-	private fun autoLabel() = if (prefs.autoUpdateCheck) "Auto-check: on" else "Auto-check: off"
+	private fun groupCaption(text: String) = TextView(host).apply {
+		this.text = text.uppercase(Locale.getDefault())
+		typeface = Ui.bold(host)
+		letterSpacing = 0.16f
+		setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+		setTextColor(Ui.color(host, R.attr.lumenText3))
+		setPadding(Ui.dp(host, 12), Ui.dp(host, 14), 0, Ui.dp(host, 4))
+	}
+
+	private fun navRow(s: Section): View {
+		val row = LinearLayout(host).apply {
+			orientation = LinearLayout.HORIZONTAL
+			gravity = Gravity.CENTER_VERTICAL
+			isFocusable = true
+			isClickable = true
+			background = ContextCompat.getDrawable(host, R.drawable.bg_nav)
+			setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 10), 0)
+			contentDescription = s.label
+		}
+		row.addView(ImageView(host).apply {
+			setImageResource(s.icon)
+			imageTintList = ContextCompat.getColorStateList(host, R.color.nav_text)
+			isDuplicateParentStateEnabled = true
+		}, LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
+		row.addView(TextView(host).apply {
+			text = s.label
+			typeface = Ui.medium(host)
+			maxLines = 1
+			ellipsize = android.text.TextUtils.TruncateAt.END
+			setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+			setTextColor(ContextCompat.getColorStateList(host, R.color.nav_text))
+			isDuplicateParentStateEnabled = true
+			setPadding(Ui.dp(host, 12), 0, 0, 0)
+		}, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+		row.setOnFocusChangeListener { _, focused ->
+			if (!focused) return@setOnFocusChangeListener
+			// Moving through the list shows each section on the right after a short moment.
+			pendingSection = s
+			handler.removeCallbacks(showPending)
+			if (s != current) handler.postDelayed(showPending, 160L)
+		}
+		row.setOnClickListener {
+			handler.removeCallbacks(showPending)
+			showSection(s, focusList = true)
+		}
+		nav.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 40)).apply {
+			bottomMargin = Ui.dp(host, 2)
+		})
+		return row
+	}
 
 	private fun showSection(section: Section, focusList: Boolean) {
 		current = section
-		sectionPills.forEach { (key, pill) -> pill.isSelected = key == section }
+		pendingSection = section
+		navRows.forEach { (key, row) -> row.isSelected = key == section }
+		sectionTitle.text = section.label
+		sectionAbout.text = section.about
 		val b = rowsBuilder
 		b.clear()
 		when (section) {
 			Section.USERS -> buildUsers(b)
-			Section.APPEARANCE -> buildAppearance(b)
+			Section.LOOK -> buildLook(b)
+			Section.HOME -> buildHome(b)
+			Section.CARDS -> buildCards(b)
+			Section.MENU -> buildMenu(b)
 			Section.PLAYBACK -> buildPlayback(b)
 			Section.SUBTITLES -> buildSubtitles(b)
 			Section.LISERVER -> buildLiServer(b)
 			Section.ABOUT -> buildAbout(b)
 		}
+		if (section.group == "Appearance") {
+			b.header("")
+			b.action("Apply now", "Size and layout changes are otherwise applied when you leave Settings") { host.restart() }
+		}
+		contentScroll.scrollTo(0, 0)
 		if (prefs.animations) {
-			for (i in 0 until minOf(rows.childCount, 8)) {
-				val child = rows.getChildAt(i)
-				child.alpha = 0f
-				child.translationY = Ui.dp(host, 10).toFloat()
-				child.animate().alpha(1f).translationY(0f).setStartDelay(i * 25L).setDuration(180L).withLayer().start()
-			}
+			content.alpha = 0f
+			content.translationX = Ui.dp(host, 8).toFloat()
+			content.animate().alpha(1f).translationX(0f).setDuration(160L).withLayer().start()
 		}
 		if (focusList) rowsBuilder.initialFocus()?.requestFocus()
 	}
 
 	private fun buildUsers(b: PanelBuilder) {
 		val profiles = prefs.accounts
+		b.header("Users")
 		b.action("Switch user", "Who's watching? · ${profiles.size} saved on this TV", prefs.userName ?: "") { host.switchUser() }
 		b.action("Add user", "Sign in another Jellyfin user and keep both") { host.addUser() }
 		b.toggle("Ask \"Who's watching?\" at start", "Only when more than one user is saved", isOn = { prefs.askWhoIsWatching }) {
@@ -148,6 +272,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				"Remove",
 			) { host.signOut() }
 		}
+		b.header("Server")
 		b.action("Server", prefs.serverName ?: "Jellyfin", JellyfinApi.normalizeBaseUrl(prefs.serverUrl ?: Prefs.DEFAULT_SERVER)) {
 			// Switch between saved servers or add one; the address alone is enough (http/https and port are found).
 			val current = JellyfinApi.normalizeBaseUrl(prefs.serverUrl ?: Prefs.DEFAULT_SERVER)
@@ -155,153 +280,122 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				if (!url.equals(current, ignoreCase = true)) host.changeServer(url)
 			}
 		}
-
 	}
 
-	/** Appearance is split into small groups, so the list never gets long. */
-	private enum class Look(val label: String, val icon: Int) {
-		LOOK("Look", app.lumen.player.R.drawable.ic_cat_palette),
-		HOME("Home & previews", app.lumen.player.R.drawable.ic_home),
-		CARDS("Cards & sizes", app.lumen.player.R.drawable.ic_cat_stack),
-		MENU("Menu & icons", app.lumen.player.R.drawable.ic_settings),
+	private fun buildLook(b: PanelBuilder) {
+		val pending = host.intent.getIntExtra(MainActivity.EXTRA_FOCUS_ROW, -1)
+		b.header("Colours and layout")
+		// Theme, menu position and font change right away (the screen is rebuilt and you stay here).
+		val themeRow = b.stepper("Theme", "Lolish amber · Glass · Li'Server purple · saved per user", value = { app.lumen.player.util.Themes.NAMES[prefs.theme.coerceIn(0, 2)] }) { d, _ ->
+			prefs.theme = (prefs.theme + d + 3) % 3
+			host.restart(openPage = "settings", focusRow = 0)
+		}
+		val navRow = b.stepper("Menu position", "Buttons on top, or a sidebar on the left · saved per user", value = { if (prefs.navPosition == 1) "Top" else "Left" }) { _, _ ->
+			prefs.navPosition = if (prefs.navPosition == 1) 0 else 1
+			host.restart(openPage = "settings", focusRow = 1)
+		}
+		b.header("Text")
+		val fontRow = b.stepper("Font", "Lolish, or one of ten popular fonts", value = { app.lumen.player.util.Fonts.of(prefs.font).label }) { d, _ ->
+			val all = app.lumen.player.util.Fonts.ALL
+			val index = all.indexOf(app.lumen.player.util.Fonts.of(prefs.font))
+			prefs.font = all[(index + d + all.size) % all.size].id
+			host.restart(openPage = "settings", focusRow = 2)
+		}
+		b.stepper("Text size", value = { "${prefs.textScale}%" }) { d, _ ->
+			appearance {
+				val index = (TEXT_SCALES.indexOf(prefs.textScale).takeIf { it >= 0 } ?: 2) + d
+				prefs.textScale = TEXT_SCALES[index.coerceIn(0, TEXT_SCALES.lastIndex)]
+			}
+		}
+		b.header("Extras")
+		b.toggle("Clock", "Top right corner of the menus (not while watching)", isOn = { prefs.showClock }) { appearance { prefs.showClock = it } }
+		b.toggle("Animations", "Page, row and button motion", isOn = { prefs.animations }) { appearance { prefs.animations = it } }
+		if (pending >= 0) {
+			host.intent.removeExtra(MainActivity.EXTRA_FOCUS_ROW)
+			val target = when (pending) {
+				1 -> navRow
+				2 -> fontRow
+				else -> themeRow
+			}
+			target.post { target.requestFocus() }
+		}
 	}
 
-	private var look = Look.LOOK
-
-	private fun buildAppearance(b: PanelBuilder) {
-		val pending = host.intent.getIntExtra(app.lumen.player.ui.MainActivity.EXTRA_FOCUS_ROW, -1)
-		if (pending >= 0) look = Look.LOOK
-
-		// The groups as small chips at the top.
-		val chips = LinearLayout(host).apply {
-			orientation = LinearLayout.HORIZONTAL
-			setPadding(Ui.dp(host, 10), 0, 0, Ui.dp(host, 6))
+	private fun buildHome(b: PanelBuilder) {
+		b.header("Previews")
+		b.stepper("Previews", "A movie or show you stay on plays in a big window", value = { PREVIEWS[prefs.previewMode.coerceIn(0, 2)] }) { d, _ ->
+			prefs.previewMode = (prefs.previewMode + d + 3) % 3
 		}
-		Look.entries.forEach { group ->
-			val chip = app.lumen.player.ui.Pills.compact(app.lumen.player.ui.Pills.create(chips, group.label, group.icon))
-			chip.isSelected = group == look
-			chip.setOnClickListener {
-				if (look != group) {
-					look = group
-					showSection(Section.APPEARANCE, focusList = false)
-					rows.post { ((rows.getChildAt(0) as? android.view.ViewGroup)?.getChildAt(0) as? android.view.ViewGroup)?.getChildAt(group.ordinal)?.requestFocus() }
-				}
-			}
-			if (group == look) chip.tag = "selected"
+		b.stepper("Start preview after", "Seconds on a card before its preview starts", value = { "${prefs.previewDelaySec} s" }) { d, _ ->
+			prefs.previewDelaySec = step(PREVIEW_DELAYS, prefs.previewDelaySec, d)
 		}
-		rows.addView(android.widget.HorizontalScrollView(host).apply {
-			isHorizontalScrollBarEnabled = false
-			clipToPadding = false
-			addView(chips)
-		})
+		b.stepper("Then play after", "With \"Preview, then play\": seconds of preview before the player takes over", value = { "${prefs.previewPlayAfterSec} s" }) { d, _ ->
+			prefs.previewPlayAfterSec = step(PLAY_AFTER, prefs.previewPlayAfterSec, d)
+		}
+		b.toggle("Preview sound", isOn = { prefs.previewSound }) { prefs.previewSound = it }
+		b.header("Info window")
+		b.stepper("Where", "The little window with what a film or show is about", value = { INFO_PLACES[prefs.infoPlacement.coerceIn(0, 5)] }) { d, _ ->
+			prefs.infoPlacement = (prefs.infoPlacement + d + INFO_PLACES.size) % INFO_PLACES.size
+		}
+		b.toggle("Slide in", "Animate the info window", isOn = { prefs.infoAnimated }) { prefs.infoAnimated = it }
+		b.header("Home page")
+		b.toggle("Big banner", "10 new titles, a fresh 10 every day", isOn = { prefs.showHero }) { appearance { prefs.showHero = it } }
+		b.stepper("Home rows", "Wide cards like the streaming apps, or posters", value = { if (prefs.homeWideCards) "Wide" else "Posters" }) { _, _ ->
+			appearance { prefs.homeWideCards = !prefs.homeWideCards }
+		}
+		b.toggle("Continue watching", isOn = { prefs.rowContinue }) { appearance { prefs.rowContinue = it } }
+		b.toggle("Next up", isOn = { prefs.rowNextUp }) { appearance { prefs.rowNextUp = it } }
+		b.toggle("Latest per library", isOn = { prefs.rowLatest }) { appearance { prefs.rowLatest = it } }
+		b.toggle("Upcoming", isOn = { prefs.rowUpcoming }) { appearance { prefs.rowUpcoming = it } }
+		b.toggle("Favorites", isOn = { prefs.rowFavorites }) { appearance { prefs.rowFavorites = it } }
+	}
 
-		when (look) {
-			Look.LOOK -> {
-				b.header("Colours and layout")
-				// Theme, menu position and font change right away (the screen is rebuilt and you stay here).
-				val themeRow = b.stepper("Theme", "Lolish amber · Glass (frosted pane over the artwork) · Li'Server purple · saved per user", value = { app.lumen.player.util.Themes.NAMES[prefs.theme.coerceIn(0, 2)] }) { d, _ ->
-					prefs.theme = (prefs.theme + d + 3) % 3
-					host.restart(openPage = "settings", focusRow = 0)
-				}
-				val navRow = b.stepper("Menu position", "Buttons on top, or a sidebar on the left · saved per user", value = { if (prefs.navPosition == 1) "Top" else "Left" }) { _, _ ->
-					prefs.navPosition = if (prefs.navPosition == 1) 0 else 1
-					host.restart(openPage = "settings", focusRow = 1)
-				}
-				b.header("Text")
-				val fontRow = b.stepper("Font", "Lolish, or one of ten popular fonts", value = { app.lumen.player.util.Fonts.of(prefs.font).label }) { d, _ ->
-					val all = app.lumen.player.util.Fonts.ALL
-					val index = all.indexOf(app.lumen.player.util.Fonts.of(prefs.font))
-					prefs.font = all[(index + d + all.size) % all.size].id
-					host.restart(openPage = "settings", focusRow = 2)
-				}
-				b.stepper("Text size", value = { "${prefs.textScale}%" }) { d, _ ->
-					appearance {
-						val index = (TEXT_SCALES.indexOf(prefs.textScale).takeIf { it >= 0 } ?: 2) + d
-						prefs.textScale = TEXT_SCALES[index.coerceIn(0, TEXT_SCALES.lastIndex)]
-					}
-				}
-				b.header("Extras")
-				b.toggle("Clock", "Top right corner of the menus (not while watching)", isOn = { prefs.showClock }) { appearance { prefs.showClock = it } }
-				b.toggle("Animations", "Page, row and button motion", isOn = { prefs.animations }) { appearance { prefs.animations = it } }
-				if (pending >= 0) {
-					host.intent.removeExtra(app.lumen.player.ui.MainActivity.EXTRA_FOCUS_ROW)
-					val target = when (pending) {
-						1 -> navRow
-						2 -> fontRow
-						else -> themeRow
-					}
-					target.post { target.requestFocus() }
-				}
-			}
-			Look.HOME -> {
-				b.header("Previews")
-				b.stepper("Previews", "After 8 seconds on a movie or show it plays in a big window; \"then play\" carries on in the player after 20", value = { PREVIEWS[prefs.previewMode.coerceIn(0, 2)] }) { d, _ ->
-					prefs.previewMode = (prefs.previewMode + d + 3) % 3
-				}
-				b.toggle("Preview sound", isOn = { prefs.previewSound }) { prefs.previewSound = it }
-				b.header("Info window")
-				b.stepper("Where", "The little window with what a film or show is about", value = { INFO_PLACES[prefs.infoPlacement.coerceIn(0, 5)] }) { d, _ ->
-					prefs.infoPlacement = (prefs.infoPlacement + d + INFO_PLACES.size) % INFO_PLACES.size
-				}
-				b.toggle("Slide in", "Animate the info window", isOn = { prefs.infoAnimated }) { prefs.infoAnimated = it }
-				b.header("Home page")
-				b.toggle("Big banner", "10 new titles, a fresh 10 every day", isOn = { prefs.showHero }) { appearance { prefs.showHero = it } }
-				b.stepper("Home rows", "Wide cards like the streaming apps, or posters", value = { if (prefs.homeWideCards) "Wide" else "Posters" }) { _, _ ->
-					appearance { prefs.homeWideCards = !prefs.homeWideCards }
-				}
-				b.toggle("Continue watching", isOn = { prefs.rowContinue }) { appearance { prefs.rowContinue = it } }
-				b.toggle("Next up", isOn = { prefs.rowNextUp }) { appearance { prefs.rowNextUp = it } }
-				b.toggle("Latest per library", isOn = { prefs.rowLatest }) { appearance { prefs.rowLatest = it } }
-				b.toggle("Upcoming", isOn = { prefs.rowUpcoming }) { appearance { prefs.rowUpcoming = it } }
-				b.toggle("Favorites", isOn = { prefs.rowFavorites }) { appearance { prefs.rowFavorites = it } }
-			}
-			Look.CARDS -> {
-				b.header("Sizes")
-				b.stepper("Poster size", "Tall cards: libraries, search, Home when Home rows = Posters", value = { SIZES5[prefs.posterSize.coerceIn(0, 4)] }) { d, _ ->
-					appearance { prefs.posterSize = (prefs.posterSize + d).coerceIn(0, 4) }
-				}
-				b.stepper("Wide tile size", "Wide cards: Home rows, Continue watching, episodes", value = { SIZES5[prefs.thumbSize.coerceIn(0, 4)] }) { d, _ ->
-					appearance { prefs.thumbSize = (prefs.thumbSize + d).coerceIn(0, 4) }
-				}
-				b.stepper("Selected card zoom", "How much the card you're on grows", value = { ZOOMS[prefs.cardZoom.coerceIn(0, 2)] }) { d, _ ->
-					appearance { prefs.cardZoom = (prefs.cardZoom + d).coerceIn(0, 2) }
-				}
-				b.header("On the cards")
-				b.toggle("Titles on cards", isOn = { prefs.showCardTitles }) { appearance { prefs.showCardTitles = it } }
-				b.toggle("Ratings on posters", isOn = { prefs.showRatings }) { appearance { prefs.showRatings = it } }
-				b.header("Libraries")
-				b.stepper("A–Z letters", "The letter column in Movies, Shows and other libraries", value = { RAILS[prefs.letterRail.coerceIn(0, 2)] }) { d, _ ->
-					appearance { prefs.letterRail = (prefs.letterRail + d + 3) % 3 }
-				}
-			}
-			Look.MENU -> {
-				b.header("Icons")
-				b.stepper("Icon size", "Menu and player buttons", value = { ICON_SIZES[prefs.iconSize.coerceIn(0, 3)] }) { d, _ ->
-					appearance { prefs.iconSize = (prefs.iconSize + d).coerceIn(0, 3) }
-				}
-				b.header("Sidebar (menu on the left)")
-				b.stepper("Sidebar size", "Compact fits more on screen", value = { SIDEBAR_SIZES[prefs.sidebarSize.coerceIn(0, 2)] }) { d, _ ->
-					appearance { prefs.sidebarSize = (prefs.sidebarSize + d).coerceIn(0, 2) }
-				}
-				b.stepper("Sidebar", value = { SIDEBAR[prefs.sidebarMode.coerceIn(0, 2)] }) { d, _ ->
-					appearance { prefs.sidebarMode = (prefs.sidebarMode + d + 3) % 3 }
-				}
-				b.header("Menu items")
-				b.action("Menu items", "Hold OK on any menu item to move, hide or change its icon", "Reset") {
-					Dialogs.confirm(host, "Reset the menu?", "Shows every item again in the default order, with the automatic icons.", "Reset") {
-						prefs.navOrder = emptyList()
-						prefs.navHidden = emptySet()
-						prefs.navIcons = emptyMap()
-						host.restart()
-					}
-				}
+	private fun buildCards(b: PanelBuilder) {
+		b.header("Sizes")
+		b.stepper("Poster size", "Tall cards: libraries, search, Home when Home rows = Posters", value = { SIZES5[prefs.posterSize.coerceIn(0, 4)] }) { d, _ ->
+			appearance { prefs.posterSize = (prefs.posterSize + d).coerceIn(0, 4) }
+		}
+		b.stepper("Wide tile size", "Wide cards: Home rows, Continue watching, episodes", value = { SIZES5[prefs.thumbSize.coerceIn(0, 4)] }) { d, _ ->
+			appearance { prefs.thumbSize = (prefs.thumbSize + d).coerceIn(0, 4) }
+		}
+		b.stepper("Selected card zoom", "How much the card you're on grows", value = { ZOOMS[prefs.cardZoom.coerceIn(0, 2)] }) { d, _ ->
+			appearance { prefs.cardZoom = (prefs.cardZoom + d).coerceIn(0, 2) }
+		}
+		b.header("On the cards")
+		b.toggle("Titles on cards", isOn = { prefs.showCardTitles }) { appearance { prefs.showCardTitles = it } }
+		b.toggle("Ratings on posters", isOn = { prefs.showRatings }) { appearance { prefs.showRatings = it } }
+		b.header("Libraries")
+		b.stepper("A–Z letters", "The letter column in Movies, Shows and other libraries", value = { RAILS[prefs.letterRail.coerceIn(0, 2)] }) { d, _ ->
+			appearance { prefs.letterRail = (prefs.letterRail + d + 3) % 3 }
+		}
+	}
+
+	private fun buildMenu(b: PanelBuilder) {
+		b.header("Icons")
+		b.stepper("Icon size", "Menu and player buttons", value = { ICON_SIZES[prefs.iconSize.coerceIn(0, 3)] }) { d, _ ->
+			appearance { prefs.iconSize = (prefs.iconSize + d).coerceIn(0, 3) }
+		}
+		b.header("Sidebar (menu on the left)")
+		b.stepper("Sidebar size", "Compact fits more on screen", value = { SIDEBAR_SIZES[prefs.sidebarSize.coerceIn(0, 2)] }) { d, _ ->
+			appearance { prefs.sidebarSize = (prefs.sidebarSize + d).coerceIn(0, 2) }
+		}
+		b.stepper("Sidebar", value = { SIDEBAR[prefs.sidebarMode.coerceIn(0, 2)] }) { d, _ ->
+			appearance { prefs.sidebarMode = (prefs.sidebarMode + d + 3) % 3 }
+		}
+		b.header("Menu items")
+		b.action("Menu items", "Hold OK on any menu item to move, rename, hide or change its icon", "Reset") {
+			Dialogs.confirm(host, "Reset the menu?", "Shows every item again in the default order, with the automatic icons.", "Reset") {
+				prefs.navOrder = emptyList()
+				prefs.navHidden = emptySet()
+				prefs.navIcons = emptyMap()
+				prefs.navNames = emptyMap()
+				host.restart()
 			}
 		}
-		b.header("")
-		b.action("Apply now", "Size and layout changes are otherwise applied when you leave Settings") { host.restart() }
 	}
 
 	private fun buildPlayback(b: PanelBuilder) {
+		b.header("Player")
 		b.stepper("Default player", value = { PlayerMode.fromName(prefs.defaultPlayerMode)?.label ?: PlayerMode.EXO_DIRECT.label }) { d, _ ->
 			val modes = PlayerMode.entries
 			val current = PlayerMode.fromName(prefs.defaultPlayerMode) ?: PlayerMode.EXO_DIRECT
@@ -314,22 +408,25 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			val current = modes.firstOrNull { it.name == prefs.pictureMode } ?: app.lumen.player.engine.ScaleMode.AUTO
 			prefs.pictureMode = modes[(current.ordinal + d + modes.size) % modes.size].name
 		}
+		b.header("Smooth playback")
 		b.stepper("Stutter detection", "Ask to switch player when playback stutters", value = { STUTTER[prefs.stutterDetection.coerceIn(0, 2)] }) { d, _ ->
 			prefs.stutterDetection = (prefs.stutterDetection + d + 3) % 3
 		}
 		b.toggle("Remember the player that works", "Per video and per show", isOn = { prefs.rememberWorkingPlayer }) {
 			prefs.rememberWorkingPlayer = it
 		}
-		b.toggle("Play next episode automatically", isOn = { prefs.autoPlayNext }) { prefs.autoPlayNext = it }
 		b.toggle("Match frame rate", "Switch the TV to 23.976 / 24 / 25 / 50 / 60 Hz", isOn = { prefs.matchFrameRate }) {
 			prefs.matchFrameRate = it
 		}
 		b.toggle("Tunneled playback", "Can smooth 4K HDR on some TVs (ExoPlayer)", isOn = { prefs.tunneling }) { prefs.tunneling = it }
+		b.header("While watching")
+		b.toggle("Play next episode automatically", isOn = { prefs.autoPlayNext }) { prefs.autoPlayNext = it }
 		b.stepper("Seek step", value = { "${prefs.seekStepSec} s" }) { d, _ ->
 			val index = (SEEK_STEPS.indexOf(prefs.seekStepSec).takeIf { it >= 0 } ?: 1) + d
 			prefs.seekStepSec = SEEK_STEPS[index.coerceIn(0, SEEK_STEPS.lastIndex)]
 		}
 		b.toggle("Remember sync per video", "Subtitle / audio delay", isOn = { prefs.rememberDelays }) { prefs.rememberDelays = it }
+		b.header("Sound and other apps")
 		b.toggle("VLC passthrough", "Dolby / DTS bitstream to the receiver with VLC", isOn = { prefs.vlcPassthrough }) {
 			prefs.vlcPassthrough = it
 		}
@@ -341,6 +438,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 	}
 
 	private fun buildSubtitles(b: PanelBuilder) {
+		b.header("Subtitles")
 		b.stepper("Show subtitles", value = { SUBTITLE_MODES[prefs.subtitleMode.coerceIn(0, 2)] }) { d, _ ->
 			prefs.subtitleMode = (prefs.subtitleMode + d + 3) % 3
 		}
@@ -348,6 +446,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			prefs.preferredSubtitleLanguage = cycleLanguage(prefs.preferredSubtitleLanguage, d)
 		}
 		b.toggle("libass for ASS / SSA", "Full anime-style subtitle styling", isOn = { prefs.useLibass }) { prefs.useLibass = it }
+		b.header("How they look")
 		b.stepper("Size", value = { "${(prefs.subtitleScale * 100).roundToInt()}%" }) { d, _ ->
 			prefs.subtitleScale = ((prefs.subtitleScale * 20).roundToInt() + d).coerceIn(10, 50) / 20f
 		}
@@ -370,9 +469,14 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 	}
 
 	private fun buildLiServer(b: PanelBuilder) {
+		b.header("Screen")
 		b.stepper("Open Li'Server as", "TV screen works with the remote; the website has every feature", value = { if (prefs.liServerUseWebsite) "Website" else "TV screen" }) { _, _ ->
 			appearance { prefs.liServerUseWebsite = !prefs.liServerUseWebsite }
 		}
+		b.stepper("Page zoom", "Make the Li'Server page fit the TV", value = { "${prefs.liServerZoom}%" }) { d, _ ->
+			prefs.liServerZoom = (prefs.liServerZoom + d * 10).coerceIn(50, 150)
+		}
+		b.header("Sign in")
 		b.action("Address", null, prefs.liServerUrl) {
 			Dialogs.input(host, "Li'Server address", prefs.liServerUrl, Prefs.DEFAULT_LISERVER) { value ->
 				if (value.isNotBlank()) prefs.liServerUrl = value
@@ -392,9 +496,6 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			}
 		}
 		b.toggle("Sign in automatically", isOn = { prefs.liServerAutoLogin }) { prefs.liServerAutoLogin = it }
-		b.stepper("Page zoom", "Make the Li'Server page fit the TV", value = { "${prefs.liServerZoom}%" }) { d, _ ->
-			prefs.liServerZoom = (prefs.liServerZoom + d * 10).coerceIn(50, 150)
-		}
 		b.action("Forget Li'Server login", "Clears saved password and cookies") {
 			Dialogs.confirm(host, "Forget Li'Server login?", "You will need to sign in again.", "Forget") {
 				prefs.liServerUser = null
@@ -411,11 +512,23 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 	}
 
 	private fun buildAbout(b: PanelBuilder) {
+		b.header("Updates")
+		b.action("Check for updates", "You have ${BuildConfig.VERSION_NAME}") { host.checkForUpdates() }
+		b.toggle("Check automatically", "Looks for a new version when the app starts", isOn = { prefs.autoUpdateCheck }) {
+			prefs.autoUpdateCheck = it
+		}
+		b.action("Older versions", "Go back to one of the last versions if a new one misbehaves") { host.showOlderVersions() }
+		b.header("About")
 		b.note(
 			"Lolish's Project ${BuildConfig.VERSION_NAME} (${host.packageName})\n" +
 				"Also works as the external player for the Jellyfin app: Settings → Playback → Video player → External app."
 		)
+	}
 
+	/** The next / previous value in [values] (from the nearest one when the saved value isn't listed). */
+	private fun step(values: List<Int>, current: Int, direction: Int): Int {
+		val index = values.indexOf(current).takeIf { it >= 0 } ?: values.indexOfFirst { it >= current }.takeIf { it >= 0 } ?: values.lastIndex
+		return values[(index + direction).coerceIn(0, values.lastIndex)]
 	}
 
 	private fun languageLabel(code: String): String = LANGUAGES.firstOrNull { it.first == code }?.second ?: code
@@ -430,11 +543,11 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		var current = Section.USERS
 		val SIDEBAR_SIZES = listOf("Compact", "Normal", "Large")
 		val PREVIEWS = listOf("Off", "Preview only", "Preview, then play")
-		val SIZES4 = listOf("Small", "Medium", "Large", "Extra large")
-		val SIZES3 = listOf("Small", "Medium", "Large")
 		val ICON_SIZES = listOf("Extra small", "Small", "Medium", "Large")
 		val SIZES5 = listOf("Small", "Medium", "Large", "Extra large", "Huge")
 		val ZOOMS = listOf("A little", "Big", "Bigger")
+		val PREVIEW_DELAYS = listOf(2, 3, 5, 8, 10, 15, 20, 30)
+		val PLAY_AFTER = listOf(10, 15, 20, 30, 45, 60, 90)
 		val INFO_PLACES = listOf("Auto (above or below)", "Above", "Below", "Left", "Right", "Off")
 		val RAILS = listOf("Left", "Right", "Off")
 		val TEXT_SCALES = listOf(85, 90, 100, 110, 120, 130)

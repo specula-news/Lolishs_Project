@@ -336,10 +336,25 @@ class LiServerPage(host: MainActivity) : Page(host) {
 			}
 			shotQuery = host.intent.getStringExtra("shot_li_query")
 		}
+		// Sent here from Trending or "hold OK › Search on Li'Server": search for it straight away.
+		pendingQuery?.let { query ->
+			pendingQuery = null
+			shotQuery = query
+			tab = Tab.SEARCH
+		}
 		status.text = "●  $user"
 		buildTabs()
 		selectTab(tab, focus = false)
 		startPolling()
+	}
+
+	/** Runs [pendingQuery] now (the page is already open and signed in). */
+	fun runPendingSearch() {
+		val query = pendingQuery ?: return
+		if (signedInAs == null) return // connect() picks it up after signing in
+		pendingQuery = null
+		shotQuery = query
+		selectTab(Tab.SEARCH, focus = false)
 	}
 
 	private fun buildTabs() {
@@ -1034,8 +1049,11 @@ class LiServerPage(host: MainActivity) : Page(host) {
 		return tile
 	}
 
-	private companion object {
+	companion object {
+		/** A search to run when the page opens (Trending, or hold OK on a title that isn't on the server). */
+		var pendingQuery: String? = null
+
 		/** The website's quality chips. */
-		val QUALITY = listOf("x265", "HEVC", "ELiTE", "MeGusta", "BONE")
+		private val QUALITY = listOf("x265", "HEVC", "ELiTE", "MeGusta", "BONE")
 	}
 }

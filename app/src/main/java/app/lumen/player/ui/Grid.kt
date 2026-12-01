@@ -95,6 +95,11 @@ class CardGridAdapter(
 		val item = items[position]
 		cards.bind(holder.itemView, item, style)
 		holder.itemView.setOnClickListener { onClick(item) }
+		// Hold OK: Play, favorite, watched… (and Li'Server when it isn't on the server).
+		holder.itemView.setOnLongClickListener {
+			(holder.itemView.context as? MainActivity)?.showItemMenu(item)
+			true
+		}
 		app.lumen.player.util.Ui.focusScale(holder.itemView, cards.focusZoom) { focused ->
 			if (focused) onFocus(item)
 			onFocusChange?.invoke(item, holder.itemView, focused)

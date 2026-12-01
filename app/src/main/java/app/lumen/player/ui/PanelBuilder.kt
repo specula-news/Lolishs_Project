@@ -5,6 +5,7 @@ import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -13,8 +14,11 @@ import app.lumen.player.R
 import app.lumen.player.util.Ui
 import java.util.Locale
 
-/** Builds the TV-style list rows used by the player side panel and the settings screen. */
-class PanelBuilder(private val container: LinearLayout) {
+/**
+ * Builds the TV-style list rows used by the player side panel and the settings screen.
+ * [compact]: lower rows and smaller text (Settings), so more fits on screen.
+ */
+class PanelBuilder(private val container: LinearLayout, private val compact: Boolean = false) {
 	private val context = container.context
 	private val inflater = LayoutInflater.from(context)
 	private val density = context.resources.displayMetrics.density
@@ -25,11 +29,16 @@ class PanelBuilder(private val container: LinearLayout) {
 		// Small coloured headings split the list into easy groups.
 		val view = TextView(context).apply {
 			this.text = text.uppercase(Locale.getDefault())
-			setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+			setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 11.5f else 12.5f)
 			letterSpacing = 0.16f
 			typeface = Ui.bold(context)
 			setTextColor(Ui.color(context, R.attr.lumenAccent))
-			setPadding((14 * density).toInt(), if (container.childCount == 0) (4 * density).toInt() else (22 * density).toInt(), 0, (8 * density).toInt())
+			val top = when {
+				container.childCount == 0 -> 4
+				compact -> 16
+				else -> 22
+			}
+			setPadding((14 * density).toInt(), (top * density).toInt(), 0, ((if (compact) 5 else 8) * density).toInt())
 		}
 		container.addView(view)
 	}
@@ -115,11 +124,34 @@ class PanelBuilder(private val container: LinearLayout) {
 
 	private fun row(title: String, detail: String?): View {
 		val row = inflater.inflate(R.layout.item_panel_row, container, false)
-		row.findViewById<TextView>(R.id.row_title).text = title
+		val titleView = row.findViewById<TextView>(R.id.row_title)
+		titleView.text = title
+		titleView.typeface = Ui.medium(context)
 		val detailView = row.findViewById<TextView>(R.id.row_detail)
 		if (!detail.isNullOrBlank()) {
 			detailView.text = detail
 			detailView.visibility = View.VISIBLE
+		}
+		val valueView = row.findViewById<TextView>(R.id.row_value)
+		valueView.typeface = Ui.medium(context)
+		if (compact) {
+			// Settings: lower rows and smaller text, so a whole section fits on the screen.
+			val dp = { v: Float -> (v * density).toInt() }
+			row.minimumHeight = dp(44f)
+			row.setPadding(dp(14f), dp(6f), dp(10f), dp(6f))
+			(row.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin = dp(2f)
+			titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+			titleView.maxLines = 1
+			detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+			detailView.maxLines = 2
+			valueView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+			valueView.minWidth = dp(48f)
+			for (id in intArrayOf(R.id.row_left, R.id.row_right, R.id.row_check)) {
+				row.findViewById<View>(id).layoutParams.apply {
+					width = dp(18f)
+					height = dp(18f)
+				}
+			}
 		}
 		container.addView(row)
 		return row

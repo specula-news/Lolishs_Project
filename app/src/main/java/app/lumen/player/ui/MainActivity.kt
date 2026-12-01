@@ -29,6 +29,7 @@ import app.lumen.player.ui.pages.LiServerPage
 import app.lumen.player.ui.pages.Page
 import app.lumen.player.ui.pages.SearchPage
 import app.lumen.player.ui.pages.SettingsPage
+import app.lumen.player.ui.pages.TrendingPage
 import app.lumen.player.ui.pages.UpcomingPage
 import app.lumen.player.util.Formatters
 import app.lumen.player.util.Images
@@ -184,6 +185,7 @@ class MainActivity : BaseActivity() {
 		onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
 			override fun handleOnBackPressed() {
 				// BACK: other pages → Home; on Home → up to the menu; in the menu → "Exit?".
+				if (sidebar.findFocus() == null && page?.onBack() == true) return
 				val home = navItems.firstOrNull { it.key == "home" }
 				when {
 					home != null && selectedNav !== home -> {
@@ -320,6 +322,7 @@ class MainActivity : BaseActivity() {
 			NavSpec("settings", R.drawable.ic_settings, "Settings", factory = { SettingsPage(this) }),
 			NavSpec("search", R.drawable.ic_search, "Search", factory = { SearchPage(this) }),
 			NavSpec("home", R.drawable.ic_home, "Home", factory = { HomePage(this) }),
+			NavSpec("trending", R.drawable.ic_cat_bolt, "Trending", subtitle = "Popular right now", factory = { TrendingPage(this) }),
 		)
 		libraries.forEach { library ->
 			val icon = when (library.collectionType) {
@@ -354,7 +357,12 @@ class MainActivity : BaseActivity() {
 		}.map { it.value }
 		navSpecs = sorted
 		val hidden = prefs.navHidden
-		sorted.filter { it.key !in hidden || it.key in UNHIDEABLE }.forEach { addNavItem(navList, it) }
+		// Own names (hold OK › Rename) are shown; the original names stay in navSpecs.
+		val names = prefs.navNames
+		sorted.filter { it.key !in hidden || it.key in UNHIDEABLE }.forEach { spec ->
+			val name = names[spec.key]?.takeIf { it.isNotBlank() }
+			addNavItem(navList, if (name == null) spec else NavSpec(spec.key, spec.icon, name, spec.subtitle, spec.factory, spec.action))
+		}
 
 		val profiles = prefs.accounts.size
 		addNavItem(navBottom, NavSpec("user", R.drawable.ic_person, prefs.userName ?: "Account",
@@ -529,6 +537,7 @@ class MainActivity : BaseActivity() {
 		val hiddenSpecs = navSpecs.filter { it.key in hidden && it.key !in UNHIDEABLE }
 		val options = mutableListOf<Pair<String, () -> Unit>>()
 		options += (if (topNav) "Move left / right" else "Move up / down") to { startMove(item) }
+		options += "Rename" to { renameNavItem(item) }
 		if (item.key !in UNHIDEABLE) options += "Hide \"$label\"" to { hideNavItem(item) }
 		options += "Change icon" to { pickIcon(item) }
 		if (hiddenSpecs.isNotEmpty()) options += "Show hidden items (${hiddenSpecs.size})" to { showHiddenItems(hiddenSpecs) }
@@ -536,6 +545,7 @@ class MainActivity : BaseActivity() {
 			prefs.navOrder = emptyList()
 			prefs.navHidden = emptySet()
 			prefs.navIcons = emptyMap()
+			prefs.navNames = emptyMap()
 			rebuildNav(focusKey = item.key)
 			toast("Sidebar reset")
 		}
@@ -545,6 +555,20 @@ class MainActivity : BaseActivity() {
 			.setNegativeButton("Close", null)
 			.show()
 	}
+
+	/** Own name for a menu item ("Films" instead of "Movies"); empty = the original name again. */
+	private fun renameNavItem(item: NavItem) {
+		val original = navSpecs.firstOrNull { it.key == item.key }?.label ?: item.label.text.toString()
+		Dialogs.input(this, "Rename \"${item.label.text}\"", item.label.text.toString(), original) { value ->
+			val names = prefs.navNames
+			prefs.navNames = if (value.isBlank() || value == original) names - item.key else names + (item.key to value)
+			rebuildNav(focusKey = item.key)
+			toast(if (value.isBlank() || value == original) "Back to \"$original\"" else "Renamed to \"$value\"")
+		}
+	}
+
+	/** The name shown in the menu for [key] (own name if one was given). */
+	fun navLabel(key: String, fallback: String): String = prefs.navNames[key]?.takeIf { it.isNotBlank() } ?: fallback
 
 	/** Grid of icons to choose from (saved for this profile). */
 	private fun pickIcon(item: NavItem) {
@@ -794,6 +818,118 @@ class MainActivity : BaseActivity() {
 
 	fun openItem(item: JfItem) {
 		DetailActivity.start(this, item.id)
+	}
+
+	/**
+	 * Hold OK on a movie, show or episode: play it, details, favorite, watched, tracking, and a
+	 * Li'Server search when it isn't on the server (an upcoming episode with no file yet).
+	 */
+	fun showItemMenu(item: JfItem) {
+		val options = mutableListOf<Pair<String, () -> Unit>>()
+		val missing = item.locationType == "Virtual"
+		if (!missing) {
+			when {
+				item.isPlayable -> {
+					val resume = item.userData?.takeIf { it.hasResume }?.positionMs ?: 0L
+					if (resume > 0) {
+						options += "Resume (${Formatters.time(resume)})" to { PlayerActivity.play(this, item.id, -1L) }
+						options += "Play from the start" to { PlayerActivity.play(this, item.id, 0L) }
+					} else {
+						options += "Play" to { PlayerActivity.play(this, item.id, -1L) }
+					}
+				}
+				item.type == "Series" || item.type == "Season" -> options += "Play next episode" to { playNextEpisode(item) }
+			}
+		}
+		options += "Show details" to { DetailActivity.start(this, item.id) }
+		if (!missing) {
+			val favorite = item.userData?.favorite == true
+			options += (if (favorite) "Remove from favorites" else "Add to favorites") to { setFavorite(item, !favorite) }
+			val played = item.userData?.played == true
+			options += (if (played) "Mark as not watched" else "Mark as watched") to { setPlayed(item, !played) }
+		}
+		val followId = if (item.type == "Series") item.id else item.seriesId?.takeIf { item.type == "Season" || item.type == "Episode" }
+		if (followId != null) {
+			val tracked = prefs.isTracked(followId)
+			options += (if (tracked) "Stop tracking the show" else "Track the show") to {
+				prefs.setTracked(followId, !tracked)
+				toast(if (tracked) "Not tracking this show any more" else "New episodes of this show will show up first on Home")
+			}
+		}
+		if (missing) options += "Search on Li'Server" to { searchTorrents(torrentQuery(item)) }
+		android.app.AlertDialog.Builder(this)
+			.setTitle(if (item.type == "Episode") listOfNotNull(item.seriesName, item.episodeCode).joinToString("  ·  ").ifBlank { item.name } else item.name)
+			.setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
+			.setNegativeButton("Close", null)
+			.show()
+	}
+
+	private fun setFavorite(item: JfItem, favorite: Boolean) {
+		lifecycleScope.launch {
+			runCatching { api.setFavorite(session, item.id, favorite) }
+				.onSuccess {
+					toast(if (favorite) "Added to favorites" else "Removed from favorites")
+					page?.onReturn()
+				}
+				.onFailure { toast("Couldn't change favorites") }
+		}
+	}
+
+	private fun setPlayed(item: JfItem, played: Boolean) {
+		lifecycleScope.launch {
+			runCatching { api.setPlayed(session, item.id, played) }
+				.onSuccess {
+					toast(if (played) "Marked as watched" else "Marked as not watched")
+					page?.onReturn()
+				}
+				.onFailure { toast("Couldn't change watched") }
+		}
+	}
+
+	private fun playNextEpisode(item: JfItem) {
+		lifecycleScope.launch {
+			val seriesId = if (item.type == "Season") item.seriesId ?: item.id else item.id
+			val next = runCatching { api.nextUp(session, 1, seriesId).firstOrNull() }.getOrNull()
+				?: runCatching {
+					api.episodes(session, seriesId, item.id.takeIf { item.type == "Season" }).firstOrNull { it.locationType != "Virtual" }
+				}.getOrNull()
+			if (next != null) PlayerActivity.play(this@MainActivity, next.id, -1L) else DetailActivity.start(this@MainActivity, item.id)
+		}
+	}
+
+	/** What to search for on Li'Server: "Show S02E05" for an episode, "Title 2024" for a movie. */
+	private fun torrentQuery(item: JfItem): String = when {
+		item.type == "Episode" && item.parentIndex != null && item.index != null ->
+			String.format(java.util.Locale.US, "%s S%02dE%02d", item.seriesName ?: item.name, item.parentIndex, item.index)
+		item.year != null -> "${item.name} ${item.year}"
+		else -> item.name
+	}
+
+	/** Opens Li'Server's search with [query] (from Trending, or hold OK on a title that isn't on the server). */
+	fun searchTorrents(query: String) {
+		LiServerPage.pendingQuery = query.trim().takeIf { it.length >= 2 }
+		val current = page
+		if (current is LiServerPage) {
+			current.runPendingSearch()
+			return
+		}
+		val nav = navItems.firstOrNull { it.key == "liserver" && it.factory != null }
+		if (nav != null) {
+			select(nav, focusContent = true)
+			return
+		}
+		// Li'Server opens as the website (or is hidden): the TV search screen is shown anyway.
+		selectedNav?.view?.isSelected = false
+		selectedNav = null
+		if (::preview.isInitialized) preview.stop()
+		page?.onHide()
+		content.removeAllViews()
+		val newPage = LiServerPage(this)
+		page = newPage
+		content.addView(newPage.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+		setBackdropUrl(null)
+		newPage.onShow()
+		handler.postDelayed({ newPage.focusFirst() }, 120L)
 	}
 
 	fun setBackdrop(item: JfItem?) {

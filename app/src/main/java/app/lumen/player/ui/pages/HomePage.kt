@@ -246,6 +246,10 @@ class HomePage(host: MainActivity) : Page(host) {
 				host.cards.bind(card, item, row.style)
 				card.tag = "${row.key}|${item.id}"
 				card.setOnClickListener { host.openItem(item) }
+				card.setOnLongClickListener {
+					host.showItemMenu(item)
+					true
+				}
 				val frame = card.findViewById<FrameLayout>(R.id.card_frame)
 				Ui.focusScale(card, host.cards.focusZoom) { focused ->
 					if (focused) {

@@ -19,6 +19,9 @@ abstract class Page(protected val host: MainActivity) {
 	/** Moves focus into the page; returns false if there's nothing focusable yet. */
 	abstract fun focusFirst(): Boolean
 
+	/** BACK while focus is in the page, before the app's own BACK. True = handled. */
+	open fun onBack(): Boolean = false
+
 	/** A key press while focus is in the page, before normal navigation. True = handled. */
 	open fun onKey(event: KeyEvent): Boolean = false
 }

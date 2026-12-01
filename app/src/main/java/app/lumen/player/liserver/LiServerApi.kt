@@ -92,6 +92,10 @@ data class LiDiscover(
 	val directName: String?,
 	val directMagnet: String?,
 	val inLibrary: Boolean,
+	/** Movies: release year. */
+	val year: Int? = null,
+	/** Episodes: "S02E05". */
+	val code: String? = null,
 )
 
 /** Where a download will be saved, worked out the same way as the website's download dialog. */
@@ -224,6 +228,8 @@ class LiServerApi(private val prefs: Prefs) {
 					directName = direct?.optString("name")?.takeIf { it.isNotBlank() },
 					directMagnet = direct?.optString("magnet")?.takeIf { it.isNotBlank() },
 					inLibrary = x.optBoolean("in_library", false),
+					year = x.optString("year").take(4).toIntOrNull(),
+					code = x.optString("code").takeIf { it.isNotBlank() && it != "null" },
 				)
 			}
 		}

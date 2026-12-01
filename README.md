@@ -65,7 +65,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 ### Updates
 
 - The app checks this GitHub page for new versions and shows what changed before you update.
-- **Older versions** (at the top of Settings) reinstalls one of the two previous versions if a new one doesn't suit you.
+- **Older versions** (Settings › Updates & about) reinstalls one of the two previous versions if a new one doesn't suit you.
 
 ---
 
@@ -75,6 +75,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 
 - **Menu on top or on the left side.** Hold **OK** on a menu item to:
   - move it
+  - rename it (e.g. *Films* instead of *Movies*)
   - hide it
   - give it another icon (every library gets its own icon automatically)
   - show hidden items again
@@ -107,14 +108,17 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
   - **Favorites**
 - **Welcome card:** when a new episode of a show you follow arrives, Home greets you with *Welcome back, Name* and the new episodes. OK plays one.
 - **Previews:**
-  - Stay on any movie or show for 3 seconds and it starts playing in a big window, in the film's own shape, with its name and description.
-  - After 20 seconds it carries on in the real player from the same spot.
-  - Settings let you turn previews off or keep them as previews only, with or without sound.
+  - Stay on any movie or show for a few seconds (8 by default) and it starts playing in a big window, in the film's own shape, with its name and description.
+  - After a while (20 seconds by default) it carries on in the real player from the same spot.
+  - Settings let you choose both times, turn previews off or keep them as previews only, with or without sound.
+- **Info window:** a small window with what a film or show is about slides out above or below the card you're on (or left / right, or off, in Settings).
 
 ### Libraries, search and title pages
 
 - **Libraries:** poster grids with sort (newest added first by default, newest release, name and more) and filters. The choice is remembered for each library.
-- **Search, Favorites and Upcoming** have their own pages.
+- **Search, Favorites and Upcoming** have their own pages. Search can send the same words to Li'Server when something isn't on the server.
+- **Hold OK on any movie, show or episode** for a quick menu: Play / Resume, Play from the start, Show details, Add to favorites, Mark as watched, Track the show, and *Search on Li'Server* for episodes that aren't on the server yet.
+- **Trending:** what's popular right now (movies, and episodes airing today). Titles on your server are marked ✓ and play with OK; the rest show **Request**, which opens Li'Server's search for them. Trending comes from Li'Server, so it needs a Li'Server sign-in.
 - **Title pages:**
   - poster art, logo, rating, runtime and genres
   - Play / Resume, Start over and which player to use
@@ -219,12 +223,15 @@ What airs today and what is trending, as tiles. Pick one to search for it straig
 
 | Section | What's there |
 |---|---|
-| Top of Settings | **Check for updates**, **Older versions** |
-| Users | Switch user, add a user, ask *Who's watching?* at start, remove a user, **Server** |
-| Appearance | Theme, menu on top or left, clock, previews and preview sound, Home rows as wide cards or posters, poster size, wide tile size, selected card zoom, icon size, text size, sidebar size and mode, titles and ratings on cards, the big banner, which Home rows to show, animations |
+| Users & server | Switch user, add a user, ask *Who's watching?* at start, remove a user, **Server** |
+| Look | Theme, menu on top or left, **font** (Lolish or one of ten popular fonts), text size, clock, animations |
+| Home & previews | Previews on / off / then play, **seconds before a preview starts** and **before the player takes over**, preview sound, info window (above or below, left, right, off; slide in), the big banner, Home rows as wide cards or posters, which Home rows to show |
+| Cards & sizes | Poster size, wide tile size, selected card zoom, titles and ratings on cards, A–Z letters (left, right, off) |
+| Menu & icons | Icon size, sidebar size and mode, reset the menu items |
 | Playback | Default player, **Picture** (Auto / Fit / Zoom / Stretch), stutter detection, remember the player that works, play the next episode automatically, match frame rate, tunneled playback, seek step, remember subtitle and audio delay per video, VLC passthrough, engine used as external player |
 | Subtitles & audio | Show subtitles, preferred subtitle language, full ASS / SSA styling, size, position, style, colour, preferred audio language |
 | Li'Server | Open as TV screen or website, address, username, password (stored encrypted), sign in automatically, page zoom, forget the login |
+| Updates & about | **Check for updates**, check automatically, **Older versions** |
 
 ---
 
@@ -244,6 +251,6 @@ To build it yourself, open the project in Android Studio, or run `./gradlew asse
 
 Media3 (Apache 2.0) · Jellyfin media3-ffmpeg-decoder (GPL-3.0) · ass-media (MIT) / libass (ISC) · libVLC (LGPL-2.1) · Fraunces and DM Sans fonts (SIL OFL 1.1, see `FONTS_OFL_*.txt`).
 
-The extra fonts in **Settings › Appearance › Font** (Roboto, Open Sans, Montserrat, Lato, Poppins, Inter, Oswald, Raleway, Nunito, Playfair Display) come from Google Fonts under the SIL Open Font License 1.1 (see `licenses/fonts/`). `tools/fonts/make_fonts.py` makes the small files the app uses.
+The extra fonts in **Settings › Look › Font** (Roboto, Open Sans, Montserrat, Lato, Poppins, Inter, Oswald, Raleway, Nunito, Playfair Display) come from Google Fonts under the SIL Open Font License 1.1 (see `licenses/fonts/`). `tools/fonts/make_fonts.py` makes the small files the app uses.
 
 Subtitles are found on OpenSubtitles.org and Addic7ed (through Gestdown); air dates come from TVmaze.

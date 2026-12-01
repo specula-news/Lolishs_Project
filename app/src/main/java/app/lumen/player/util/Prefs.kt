@@ -146,6 +146,16 @@ class Prefs(context: Context) {
 		get() = bool("ui_info_anim", true)
 		set(value) = putBool("ui_info_anim", value)
 
+	/** Seconds on a card before its preview starts. */
+	var previewDelaySec: Int
+		get() = int("ui_preview_delay", 8)
+		set(value) = putInt("ui_preview_delay", value)
+
+	/** "Preview, then play": seconds of preview before it carries on in the player. */
+	var previewPlayAfterSec: Int
+		get() = int("ui_preview_play_after", 20)
+		set(value) = putInt("ui_preview_play_after", value)
+
 	/** Settings › Appearance › Font (an id from Fonts.ALL). */
 	var font: String?
 		get() = str("ui_font")
@@ -218,6 +228,14 @@ class Prefs(context: Context) {
 			o.keys().asSequence().associateWith { o.optString(it) }
 		}.getOrDefault(emptyMap())
 		set(value) = putStr(profileKey("nav_icons"), JSONObject(value as Map<*, *>).toString())
+
+	/** Own names for menu items (hold OK › Rename), e.g. "Films" for the Movies library. */
+	var navNames: Map<String, String>
+		get() = runCatching {
+			val o = JSONObject(str(profileKey("nav_names")) ?: "{}")
+			o.keys().asSequence().associateWith { o.optString(it) }
+		}.getOrDefault(emptyMap())
+		set(value) = putStr(profileKey("nav_names"), JSONObject(value as Map<*, *>).toString())
 
 	// Series tracking (per user) ----------------------------------------------------------------
 

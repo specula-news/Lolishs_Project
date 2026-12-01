@@ -93,7 +93,7 @@ open class LibraryPage(
 		topRow.addView(toolbar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 		// Name and count: small, on the right (clear of the clock in the corner).
 		val name = TextView(host).apply {
-			this.text = titleOverride ?: library?.name ?: "Library"
+			this.text = titleOverride ?: library?.let { host.navLabel("lib:${it.id}", it.name) } ?: "Library"
 			typeface = Ui.bold(host)
 			maxLines = 1
 			setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)

@@ -13,7 +13,7 @@
 	<item>
 		<shape android:shape="rectangle">
 			<corners android:radius="24dp" />
-			<solid android:color="@color/pill_primary_idle" />
+			<solid android:color="?attr/lumenText" />
 		</shape>
 	</item>
 </selector>

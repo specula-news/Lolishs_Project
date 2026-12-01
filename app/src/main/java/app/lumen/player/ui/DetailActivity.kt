@@ -33,6 +33,8 @@ class DetailActivity : BaseActivity() {
 		private const val EXTRA_ID = "item_id"
 		/** Height of the round buttons and the Play button. */
 		private const val ROUND_DP = 52
+		/** Width of the name under a round button: room for "Add to favorites" without squeezing. */
+		private const val CAPTION_DP = 96
 
 		fun start(context: Context, itemId: String) {
 			context.startActivity(Intent(context, DetailActivity::class.java).putExtra(EXTRA_ID, itemId))
@@ -188,21 +190,37 @@ class DetailActivity : BaseActivity() {
 				addPlayButtons(item)
 			}
 			item.type == "Series" || item.type == "Season" -> {
+				// The other buttons show at once; Play goes in front of them as soon as the next episode is known.
+				addCommonButtons(item)
 				lifecycleScope.launch {
 					val seriesId = item.seriesId?.takeIf { item.type == "Season" } ?: item.id
 					val next = runCatching { api.nextUp(session, 1, seriesId).firstOrNull() }.getOrNull()
 						?: runCatching { api.episodes(session, seriesId, item.id.takeIf { item.type == "Season" }).firstOrNull() }.getOrNull()
 					playTarget = next
-					val hadFocus = actions.findFocus() != null || currentFocus == null
-					actions.removeAllViews()
-					if (next != null) addPlayButtons(next, label = next.episodeCode)
-					addCommonButtons(item)
-					if (hadFocus) actions.getChildAt(0)?.requestFocus()
+					if (next == null || isFinishing) return@launch
+					val focusPlay = !userMoved || actions.findFocus() != null || currentFocus == null
+					val before = actions.childCount
+					addPlayButtons(next, label = next.episodeCode)
+					val added = (before until actions.childCount).map { actions.getChildAt(it) }
+					added.forEach { actions.removeView(it) }
+					added.asReversed().forEach { actions.addView(it, 0) }
+					if (focusPlay) {
+						actions.getChildAt(0)?.requestFocus()
+						if (!userMoved) scroll.post { scroll.smoothScrollTo(0, 0) }
+					}
 				}
 				return
 			}
 		}
 		addCommonButtons(item)
+	}
+
+	/** True once a key was pressed here: from then on the page never moves the focus by itself. */
+	private var userMoved = false
+
+	override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+		if (event.action == android.view.KeyEvent.ACTION_DOWN && event.keyCode != android.view.KeyEvent.KEYCODE_BACK) userMoved = true
+		return super.dispatchKeyEvent(event)
 	}
 
 	private fun addPlayButtons(target: JfItem, label: String? = null) {
@@ -220,7 +238,7 @@ class DetailActivity : BaseActivity() {
 		play.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f)
 		play.layoutParams = play.layoutParams.apply { height = Ui.dp(this@DetailActivity, ROUND_DP) }
 		play.setPadding(Ui.dp(this, 28), 0, Ui.dp(this, 30), 0)
-		(play.layoutParams as? ViewGroup.MarginLayoutParams)?.marginEnd = Ui.dp(this, 22)
+		(play.layoutParams as? ViewGroup.MarginLayoutParams)?.marginEnd = Ui.dp(this, 26)
 		play.tag = "play"
 		play.setOnClickListener { PlayerActivity.play(this, target.id, -1L, chosenMode) }
 		if (resumeMs > 0) {
@@ -259,7 +277,6 @@ class DetailActivity : BaseActivity() {
 			isClickable = true
 			this.tag = tag
 			contentDescription = caption
-			minimumWidth = Ui.dp(this@DetailActivity, 76)
 		}
 		val circle = FrameLayout(this).apply {
 			background = ContextCompat.getDrawable(this@DetailActivity, R.drawable.bg_round_action)
@@ -272,22 +289,25 @@ class DetailActivity : BaseActivity() {
 		}
 		circle.addView(image, FrameLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24), Gravity.CENTER))
 		box.addView(circle, LinearLayout.LayoutParams(Ui.dp(this, ROUND_DP), Ui.dp(this, ROUND_DP)))
+		// The name sits centred under the button, on up to two lines, never cut off.
 		val label = TextView(this).apply {
 			this.text = caption
-			maxLines = 1
+			maxLines = 2
 			ellipsize = android.text.TextUtils.TruncateAt.END
-			maxWidth = Ui.dp(this@DetailActivity, 110)
+			gravity = Gravity.CENTER_HORIZONTAL
+			textAlignment = View.TEXT_ALIGNMENT_CENTER
 			typeface = Ui.bold(this@DetailActivity)
-			setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f)
+			setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+			setLineSpacing(0f, 1.05f)
 			setTextColor(ContextCompat.getColorStateList(this@DetailActivity, R.color.round_caption))
 			isDuplicateParentStateEnabled = true
-			setPadding(0, Ui.dp(this@DetailActivity, 6), 0, 0)
+			setPadding(0, Ui.dp(this@DetailActivity, 7), 0, 0)
 		}
-		box.addView(label)
+		box.addView(label, LinearLayout.LayoutParams(Ui.dp(this, CAPTION_DP), ViewGroup.LayoutParams.WRAP_CONTENT))
 		box.setOnClickListener { onClick() }
 		Ui.focusScale(box, 1.1f)
 		actions.addView(box, FlowRow.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-			marginEnd = Ui.dp(this@DetailActivity, 6)
+			marginEnd = Ui.dp(this@DetailActivity, 10)
 		})
 		return RoundAction(box, image, label)
 	}

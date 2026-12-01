@@ -130,6 +130,10 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 
 	private val mode: Int get() = host.prefs.previewMode
 
+	/** Settings › Home & previews: how long before a preview starts, and before it carries on in the player. */
+	private val startDelayMs: Long get() = host.prefs.previewDelaySec.coerceIn(1, 60) * 1000L
+	private val handOffMs: Long get() = host.prefs.previewPlayAfterSec.coerceIn(5, 300) * 1000L
+
 	// Little info window next to the focused card: what the film or show is about ---------------------
 
 	private var infoItem: JfItem? = null
@@ -192,13 +196,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		val screen = Rect()
 		anchor.getGlobalVisibleRect(card)
 		root.getGlobalVisibleRect(screen)
-		val w = Ui.dp(host, INFO_WIDTH_DP)
-		info.measure(
-			View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-			View.MeasureSpec.makeMeasureSpec(screen.height(), View.MeasureSpec.AT_MOST),
-		)
-		val h = info.measuredHeight
-		val gap = Ui.dp(host, 16)
+		val gap = Ui.dp(host, 14)
 		val margin = Ui.dp(host, 14)
 		// The focused card is drawn bigger than its place ("Selected card zoom"): keep clear of that.
 		val growX = (card.width() * (host.cards.focusZoom - 1f) / 2f).toInt()
@@ -211,20 +209,35 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		val screenH = screen.height()
 		val roomAbove = top - gap - margin
 		val roomBelow = screenH - bottom - gap - margin
-		val fitsRight = right + gap + w <= screenW - margin
-		val fitsLeft = left - gap - w >= margin
-		// Where it goes: above or below by default (so ◀ ▶ through a row stays clear), or the chosen side.
-		val side = when (host.prefs.infoPlacement) {
-			1 -> if (h <= roomAbove || roomAbove >= roomBelow) Side.ABOVE else Side.BELOW
-			2 -> if (h <= roomBelow || roomBelow >= roomAbove) Side.BELOW else Side.ABOVE
-			3 -> if (fitsLeft) Side.LEFT else if (fitsRight) Side.RIGHT else Side.BELOW
-			4 -> if (fitsRight) Side.RIGHT else if (fitsLeft) Side.LEFT else Side.BELOW
-			else -> when {
-				h <= roomBelow && (roomBelow >= roomAbove || h > roomAbove) -> Side.BELOW
-				h <= roomAbove -> Side.ABOVE
-				fitsRight -> Side.RIGHT
-				fitsLeft -> Side.LEFT
-				else -> if (roomBelow >= roomAbove) Side.BELOW else Side.ABOVE
+		val narrow = Ui.dp(host, INFO_WIDTH_DP)
+		val fitsRight = right + gap + narrow <= screenW - margin
+		val fitsLeft = left - gap - narrow >= margin
+		val placement = host.prefs.infoPlacement
+		// Beside the card only when Left or Right is chosen; otherwise always above or below it.
+		val beside = when (placement) {
+			3 -> if (fitsLeft) Side.LEFT else if (fitsRight) Side.RIGHT else null
+			4 -> if (fitsRight) Side.RIGHT else if (fitsLeft) Side.LEFT else null
+			else -> null
+		}
+		// Above / below it is wider and lower, so it takes as little height as possible.
+		val w = if (beside != null) narrow else minOf(Ui.dp(host, INFO_WIDE_DP), screenW - 2 * margin)
+		infoOverview.maxLines = if (beside != null) 6 else 3
+		var h = measureInfo(w, screenH)
+		val side = beside ?: run {
+			val above = when (placement) {
+				1 -> h <= roomAbove || roomAbove >= roomBelow
+				2 -> !(h <= roomBelow || roomBelow >= roomAbove)
+				else -> h > roomBelow && (h <= roomAbove || roomAbove > roomBelow) // below when it fits there
+			}
+			if (above) Side.ABOVE else Side.BELOW
+		}
+		if (side == Side.ABOVE || side == Side.BELOW) {
+			// Not enough room: shorten the description (never move it beside the card).
+			val room = if (side == Side.ABOVE) roomAbove else roomBelow
+			while (h > room && infoOverview.visibility == View.VISIBLE) {
+				if (infoOverview.maxLines > 1) infoOverview.maxLines = infoOverview.maxLines - 1
+				else infoOverview.visibility = View.GONE
+				h = measureInfo(w, screenH)
 			}
 		}
 		val centred = (left + right) / 2 - w / 2
@@ -270,6 +283,14 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 
 	private enum class Side { ABOVE, BELOW, LEFT, RIGHT }
 
+	private fun measureInfo(width: Int, maxHeight: Int): Int {
+		info.measure(
+			View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+			View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST),
+		)
+		return info.measuredHeight
+	}
+
 	private fun hideInfo() {
 		handler.removeCallbacks(showInfo)
 		infoItem = null
@@ -299,7 +320,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		this.inline = inline
 		insertIndex = index
 		state = State.WAITING
-		handler.postDelayed(begin, START_DELAY_MS)
+		handler.postDelayed(begin, startDelayMs)
 	}
 
 	/** Focus left [anchor]: stop if it is the one being previewed. */
@@ -318,7 +339,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 			State.WAITING -> {
 				// Still waiting: count the seconds again from this press.
 				handler.removeCallbacks(begin)
-				handler.postDelayed(begin, START_DELAY_MS)
+				handler.postDelayed(begin, startDelayMs)
 				return false
 			}
 			State.PLAYING -> {
@@ -441,10 +462,10 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 				surface?.animate()?.alpha(1f)?.setDuration(450L)?.start()
 				if (mode == 2) {
 					handler.removeCallbacks(handOff)
-					handler.postDelayed(handOff, HAND_OFF_MS)
+					handler.postDelayed(handOff, handOffMs)
 					countdownLeft = COUNTDOWN_S
 					handler.removeCallbacks(tick)
-					handler.postDelayed(tick, HAND_OFF_MS - COUNTDOWN_S * 1000L)
+					handler.postDelayed(tick, (handOffMs - COUNTDOWN_S * 1000L).coerceAtLeast(0L))
 				}
 			}
 
@@ -554,7 +575,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		}
 	}
 
-	/** After 20 seconds the title carries on in the real player, right where the preview is. */
+	/** After a while ("Then play after") the title carries on in the real player, right where the preview is. */
 	private val handOff = Runnable {
 		val watched = playing ?: return@Runnable
 		val position = player?.currentPosition ?: 0L
@@ -563,11 +584,11 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 	}
 
 	private companion object {
-		/** Long enough to read the little info window first. */
-		const val START_DELAY_MS = 8_000L
+		/** The info window shows this long after a card is focused. */
 		const val INFO_DELAY_MS = 450L
 		const val INFO_WIDTH_DP = 340
-		const val HAND_OFF_MS = 20_000L
+		/** Width of the info window above / below a card. */
+		const val INFO_WIDE_DP = 520
 		const val COUNTDOWN_S = 5
 		const val VOLUME = 0.7f
 		val PREVIEWABLE = setOf("Movie", "Episode", "Series", "Video", "MusicVideo")

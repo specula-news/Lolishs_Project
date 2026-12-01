@@ -61,7 +61,19 @@ class SearchPage(host: MainActivity) : Page(host) {
 			setCompoundDrawablesRelative(icon, null, null, null)
 			compoundDrawablePadding = Ui.dp(host, 14)
 		}
-		root.addView(input, LinearLayout.LayoutParams(Ui.dp(host, 720), Ui.dp(host, 60)).apply { topMargin = Ui.dp(host, 16) })
+		// Not on the server? The same words go to Li'Server's search.
+		val bar = LinearLayout(host).apply {
+			orientation = LinearLayout.HORIZONTAL
+			gravity = android.view.Gravity.CENTER_VERTICAL
+		}
+		bar.addView(input, LinearLayout.LayoutParams(Ui.dp(host, 640), Ui.dp(host, 60)))
+		val torrent = app.lumen.player.ui.Pills.compact(app.lumen.player.ui.Pills.create(bar, "Search on Li'Server", R.drawable.ic_download))
+		(torrent.layoutParams as LinearLayout.LayoutParams).marginStart = Ui.dp(host, 14)
+		torrent.setOnClickListener {
+			val words = input.text.toString().trim()
+			if (words.length < 2) host.toast("Type at least two letters first") else host.searchTorrents(words)
+		}
+		root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(host, 16) })
 		status.apply {
 			setTextColor(Ui.color(host, R.attr.lumenText2))
 			setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -126,7 +138,7 @@ class SearchPage(host: MainActivity) : Page(host) {
 			}
 			result.onSuccess {
 				adapter.replace(it.items, it.items.size)
-				status.text = if (it.items.isEmpty()) "No results for “$query”." else "${it.total} results for “$query”"
+				status.text = if (it.items.isEmpty()) "Not on your server. “Search on Li'Server” looks for “$query” there." else "${it.total} results for “$query”"
 			}.onFailure {
 				status.text = "Search failed: ${it.message}"
 			}
