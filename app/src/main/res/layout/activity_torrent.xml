@@ -51,7 +51,7 @@
 			android:layout_width="wrap_content"
 			android:layout_height="wrap_content"
 			android:layout_marginStart="12dp"
-			android:fontFamily="@font/dmsans_medium"
+			android:fontFamily="?attr/lumenFontMedium"
 			android:textColor="?attr/lumenText"
 			android:textSize="15sp" />
 	</LinearLayout>
@@ -69,7 +69,7 @@
 		<TextView
 			android:layout_width="wrap_content"
 			android:layout_height="wrap_content"
-			android:fontFamily="@font/fraunces_black_italic"
+			android:fontFamily="?attr/lumenFontDisplay"
 			android:text="Li’Server isn’t reachable"
 			android:textColor="?attr/lumenText"
 			android:textSize="24sp" />

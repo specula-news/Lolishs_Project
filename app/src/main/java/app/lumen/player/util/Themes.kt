@@ -29,5 +29,8 @@ object Themes {
 				else -> if (player) R.style.Theme_Lumen_Player else R.style.Theme_Lumen
 			}
 		)
+		// Settings › Appearance › Font: lay the chosen font over the theme.
+		Fonts.of(prefs.font).overlay?.let { activity.theme.applyStyle(it, true) }
+		Ui.clearFonts()
 	}
 }

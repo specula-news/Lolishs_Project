@@ -31,7 +31,7 @@
 		android:layout_marginTop="8dp"
 		android:duplicateParentState="true"
 		android:ellipsize="end"
-		android:fontFamily="@font/dmsans_medium"
+		android:fontFamily="?attr/lumenFontMedium"
 		android:gravity="center"
 		android:maxLines="1"
 		android:textColor="@color/row_text"

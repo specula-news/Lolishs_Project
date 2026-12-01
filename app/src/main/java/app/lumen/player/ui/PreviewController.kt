@@ -198,36 +198,77 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 			View.MeasureSpec.makeMeasureSpec(screen.height(), View.MeasureSpec.AT_MOST),
 		)
 		val h = info.measuredHeight
-		val gap = Ui.dp(host, 20)
-		val margin = Ui.dp(host, 16)
-		val left = card.left - screen.left
-		val right = card.right - screen.left
-		val top = card.top - screen.top
-		val bottom = card.bottom - screen.top
-		var x: Int
-		var y: Int
-		when {
-			// Beside the card (right side first), lined up with its top.
-			right + gap + w <= screen.width() - margin -> { x = right + gap; y = top }
-			left - gap - w >= margin -> { x = left - gap - w; y = top }
-			// No room beside it (a very wide card): under it, or over it.
-			else -> {
-				x = left.coerceIn(margin, (screen.width() - w - margin).coerceAtLeast(margin))
-				y = if (bottom + gap + h <= screen.height() - margin) bottom + gap else top - gap - h
+		val gap = Ui.dp(host, 16)
+		val margin = Ui.dp(host, 14)
+		// The focused card is drawn bigger than its place ("Selected card zoom"): keep clear of that.
+		val growX = (card.width() * (host.cards.focusZoom - 1f) / 2f).toInt()
+		val growY = (card.height() * (host.cards.focusZoom - 1f) / 2f).toInt()
+		val left = card.left - screen.left - growX
+		val right = card.right - screen.left + growX
+		val top = card.top - screen.top - growY
+		val bottom = card.bottom - screen.top + growY
+		val screenW = screen.width()
+		val screenH = screen.height()
+		val roomAbove = top - gap - margin
+		val roomBelow = screenH - bottom - gap - margin
+		val fitsRight = right + gap + w <= screenW - margin
+		val fitsLeft = left - gap - w >= margin
+		// Where it goes: above or below by default (so ◀ ▶ through a row stays clear), or the chosen side.
+		val side = when (host.prefs.infoPlacement) {
+			1 -> if (h <= roomAbove || roomAbove >= roomBelow) Side.ABOVE else Side.BELOW
+			2 -> if (h <= roomBelow || roomBelow >= roomAbove) Side.BELOW else Side.ABOVE
+			3 -> if (fitsLeft) Side.LEFT else if (fitsRight) Side.RIGHT else Side.BELOW
+			4 -> if (fitsRight) Side.RIGHT else if (fitsLeft) Side.LEFT else Side.BELOW
+			else -> when {
+				h <= roomBelow && (roomBelow >= roomAbove || h > roomAbove) -> Side.BELOW
+				h <= roomAbove -> Side.ABOVE
+				fitsRight -> Side.RIGHT
+				fitsLeft -> Side.LEFT
+				else -> if (roomBelow >= roomAbove) Side.BELOW else Side.ABOVE
 			}
 		}
-		y = y.coerceIn(margin, (screen.height() - h - margin).coerceAtLeast(margin))
+		val centred = (left + right) / 2 - w / 2
+		var x = when (side) {
+			Side.RIGHT -> right + gap
+			Side.LEFT -> left - gap - w
+			else -> centred
+		}
+		var y = when (side) {
+			Side.ABOVE -> top - gap - h
+			Side.BELOW -> bottom + gap
+			else -> top
+		}
+		x = x.coerceIn(margin, (screenW - w - margin).coerceAtLeast(margin))
+		y = y.coerceIn(margin, (screenH - h - margin).coerceAtLeast(margin))
 		info.layoutParams = (info.layoutParams as FrameLayout.LayoutParams).apply {
 			width = w
 			leftMargin = x
 			topMargin = y
 		}
 		info.animate().cancel()
-		info.alpha = 0f
-		info.translationY = Ui.dp(host, 6).toFloat()
 		info.visibility = View.VISIBLE
-		info.animate().alpha(1f).translationY(0f).setDuration(220L).start()
+		if (!host.prefs.infoAnimated) {
+			info.alpha = 1f
+			info.translationX = 0f
+			info.translationY = 0f
+			info.scaleX = 1f
+			info.scaleY = 1f
+			return@Runnable
+		}
+		// Slides out of the card: down when it sits below, up when above, sideways when beside it.
+		val slide = Ui.dp(host, 18).toFloat()
+		info.alpha = 0f
+		info.scaleX = 0.96f
+		info.scaleY = 0.96f
+		info.translationX = when (side) { Side.RIGHT -> -slide; Side.LEFT -> slide; else -> 0f }
+		info.translationY = when (side) { Side.BELOW -> -slide; Side.ABOVE -> slide; else -> 0f }
+		info.pivotX = w / 2f
+		info.pivotY = if (side == Side.ABOVE) h.toFloat() else 0f
+		info.animate().alpha(1f).translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+			.setDuration(260L).setInterpolator(android.view.animation.DecelerateInterpolator(1.8f)).start()
 	}
+
+	private enum class Side { ABOVE, BELOW, LEFT, RIGHT }
 
 	private fun hideInfo() {
 		handler.removeCallbacks(showInfo)
@@ -246,7 +287,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 	fun focus(item: JfItem, anchor: FrameLayout, index: Int, inline: Boolean) {
 		if (state != State.IDLE && this.item?.id == item.id && this.anchor === anchor) return
 		stop()
-		if (!inline) {
+		if (!inline && host.prefs.infoPlacement != 5) {
 			// What it's about, in a little window next to the card (with or without previews).
 			infoItem = item
 			infoAnchor = anchor

@@ -244,4 +244,6 @@ To build it yourself, open the project in Android Studio, or run `./gradlew asse
 
 Media3 (Apache 2.0) · Jellyfin media3-ffmpeg-decoder (GPL-3.0) · ass-media (MIT) / libass (ISC) · libVLC (LGPL-2.1) · Fraunces and DM Sans fonts (SIL OFL 1.1, see `FONTS_OFL_*.txt`).
 
+The extra fonts in **Settings › Appearance › Font** (Roboto, Open Sans, Montserrat, Lato, Poppins, Inter, Oswald, Raleway, Nunito, Playfair Display) come from Google Fonts under the SIL Open Font License 1.1 (see `licenses/fonts/`). `tools/fonts/make_fonts.py` makes the small files the app uses.
+
 Subtitles are found on OpenSubtitles.org and Addic7ed (through Gestdown); air dates come from TVmaze.

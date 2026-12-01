@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<attr name="lumenBg" format="color" />
+	<!-- Fonts (Settings > Appearance > Font swaps them with a style from res/values/fonts.xml). -->
+	<attr name="lumenFontRegular" format="reference" />
+	<attr name="lumenFontMedium" format="reference" />
+	<attr name="lumenFontBold" format="reference" />
+	<attr name="lumenFontDisplay" format="reference" />
 	<attr name="lumenSidebar" format="color" />
 	<attr name="lumenSurface" format="color" />
 	<attr name="lumenSurface2" format="color" />

@@ -137,6 +137,20 @@ class Prefs(context: Context) {
 		get() = int("ui_thumb_size", 1)
 		set(value) = putInt("ui_thumb_size", value)
 
+	/** Info window next to a focused card: 0 = above or below (auto), 1 = above, 2 = below, 3 = left, 4 = right, 5 = off. */
+	var infoPlacement: Int
+		get() = int("ui_info_place", 0)
+		set(value) = putInt("ui_info_place", value)
+
+	var infoAnimated: Boolean
+		get() = bool("ui_info_anim", true)
+		set(value) = putBool("ui_info_anim", value)
+
+	/** Settings › Appearance › Font (an id from Fonts.ALL). */
+	var font: String?
+		get() = str("ui_font")
+		set(value) = putStr("ui_font", value)
+
 	/** The A–Z rail in libraries: 0 = left (default), 1 = right, 2 = off. */
 	var letterRail: Int
 		get() = int("ui_letter_rail", 0)

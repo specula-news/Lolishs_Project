@@ -22,13 +22,14 @@ class PanelBuilder(private val container: LinearLayout) {
 	fun clear() = container.removeAllViews()
 
 	fun header(text: String) {
+		// Small coloured headings split the list into easy groups.
 		val view = TextView(context).apply {
 			this.text = text.uppercase(Locale.getDefault())
-			setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-			letterSpacing = 0.12f
-			typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-			setTextColor(Ui.color(context, R.attr.lumenText3))
-			setPadding((14 * density).toInt(), if (container.childCount == 0) 0 else (18 * density).toInt(), 0, (8 * density).toInt())
+			setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+			letterSpacing = 0.16f
+			typeface = Ui.bold(context)
+			setTextColor(Ui.color(context, R.attr.lumenAccent))
+			setPadding((14 * density).toInt(), if (container.childCount == 0) (4 * density).toInt() else (22 * density).toInt(), 0, (8 * density).toInt())
 		}
 		container.addView(view)
 	}

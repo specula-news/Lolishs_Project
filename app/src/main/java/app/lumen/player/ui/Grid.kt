@@ -41,6 +41,8 @@ class TvRecyclerView @JvmOverloads constructor(
 					smoothScrollBy(0, delta * (focused.height + 24))
 					return focused
 				}
+				// At the very end (holding DOWN): stay on the cards instead of jumping to the menu or the letters.
+				if (direction == View.FOCUS_DOWN) return focused
 			}
 		}
 		return result

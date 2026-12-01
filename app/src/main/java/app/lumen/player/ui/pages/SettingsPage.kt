@@ -158,75 +158,147 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 
 	}
 
-	private fun buildAppearance(b: PanelBuilder) {
-		// Theme and navigation change right away (the screen is rebuilt and you stay here).
-		val themeRow = b.stepper("Theme", "Lolish amber · Glass (frosted pane over the artwork) · Li'Server purple · saved per user", value = { app.lumen.player.util.Themes.NAMES[prefs.theme.coerceIn(0, 2)] }) { d, _ ->
-			prefs.theme = (prefs.theme + d + 3) % 3
-			host.restart(openPage = "settings", focusRow = 0)
-		}
-		val navRow = b.stepper("Navigation", "Buttons on top, or a sidebar on the left · saved per user", value = { if (prefs.navPosition == 1) "Top" else "Left" }) { _, _ ->
-			prefs.navPosition = if (prefs.navPosition == 1) 0 else 1
-			host.restart(openPage = "settings", focusRow = 1)
-		}
-		val pending = host.intent.getIntExtra(app.lumen.player.ui.MainActivity.EXTRA_FOCUS_ROW, -1)
-		if (pending >= 0) {
-			host.intent.removeExtra(app.lumen.player.ui.MainActivity.EXTRA_FOCUS_ROW)
-			val target = if (pending == 1) navRow else themeRow
-			target.post { target.requestFocus() }
-		}
-		b.toggle("Clock", "Top right corner of the menus (not while watching)", isOn = { prefs.showClock }) { appearance { prefs.showClock = it } }
-		b.stepper("Previews", "Stay on a movie or show: a little window tells what it is about, after 8 seconds it plays in a big window; \"then play\" carries on in the player after 20", value = { PREVIEWS[prefs.previewMode.coerceIn(0, 2)] }) { d, _ ->
-			prefs.previewMode = (prefs.previewMode + d + 3) % 3
-		}
-		b.toggle("Preview sound", isOn = { prefs.previewSound }) { prefs.previewSound = it }
-		b.stepper("Home rows", "Wide cards like the streaming apps, or posters", value = { if (prefs.homeWideCards) "Wide" else "Posters" }) { _, _ ->
-			appearance { prefs.homeWideCards = !prefs.homeWideCards }
-		}
-		b.stepper("Poster size", "Tall cards: libraries, search, Home when Home rows = Posters · shows when you leave Settings", value = { SIZES5[prefs.posterSize.coerceIn(0, 4)] }) { d, _ ->
-			appearance { prefs.posterSize = (prefs.posterSize + d).coerceIn(0, 4) }
-		}
-		b.stepper("Wide tile size", "Wide cards: Home rows, Continue watching, episodes · shows when you leave Settings", value = { SIZES5[prefs.thumbSize.coerceIn(0, 4)] }) { d, _ ->
-			appearance { prefs.thumbSize = (prefs.thumbSize + d).coerceIn(0, 4) }
-		}
-		b.stepper("A–Z letters", "The letter column in Movies, Shows and other libraries", value = { RAILS[prefs.letterRail.coerceIn(0, 2)] }) { d, _ ->
-			appearance { prefs.letterRail = (prefs.letterRail + d + 3) % 3 }
-		}
-		b.stepper("Selected card zoom", "How much the card you're on grows, so it's easy to see", value = { ZOOMS[prefs.cardZoom.coerceIn(0, 2)] }) { d, _ ->
-			appearance { prefs.cardZoom = (prefs.cardZoom + d).coerceIn(0, 2) }
-		}
-		b.stepper("Icon size", "Menu and player buttons", value = { ICON_SIZES[prefs.iconSize.coerceIn(0, 3)] }) { d, _ ->
-			appearance { prefs.iconSize = (prefs.iconSize + d).coerceIn(0, 3) }
-		}
-		b.stepper("Text size", value = { "${prefs.textScale}%" }) { d, _ ->
-			appearance {
-				val index = (TEXT_SCALES.indexOf(prefs.textScale).takeIf { it >= 0 } ?: 2) + d
-				prefs.textScale = TEXT_SCALES[index.coerceIn(0, TEXT_SCALES.lastIndex)]
-			}
-		}
-		b.stepper("Sidebar size", "Compact fits more on screen", value = { SIDEBAR_SIZES[prefs.sidebarSize.coerceIn(0, 2)] }) { d, _ ->
-			appearance { prefs.sidebarSize = (prefs.sidebarSize + d).coerceIn(0, 2) }
-		}
-		b.stepper("Sidebar", value = { SIDEBAR[prefs.sidebarMode.coerceIn(0, 2)] }) { d, _ ->
-			appearance { prefs.sidebarMode = (prefs.sidebarMode + d + 3) % 3 }
-		}
-		b.action("Sidebar items", "Hold OK on any sidebar item to move or hide it", "Reset") {
-			Dialogs.confirm(host, "Reset the sidebar?", "Shows every item again in the default order (Settings first).", "Reset") {
-				prefs.navOrder = emptyList()
-				prefs.navHidden = emptySet()
-				host.restart()
-			}
-		}
-		b.toggle("Titles on cards", isOn = { prefs.showCardTitles }) { appearance { prefs.showCardTitles = it } }
-		b.toggle("Ratings on posters", isOn = { prefs.showRatings }) { appearance { prefs.showRatings = it } }
-		b.toggle("Big featured banner on Home", isOn = { prefs.showHero }) { appearance { prefs.showHero = it } }
-		b.toggle("Home: Continue watching", isOn = { prefs.rowContinue }) { appearance { prefs.rowContinue = it } }
-		b.toggle("Home: Next up", isOn = { prefs.rowNextUp }) { appearance { prefs.rowNextUp = it } }
-		b.toggle("Home: Latest per library", isOn = { prefs.rowLatest }) { appearance { prefs.rowLatest = it } }
-		b.toggle("Home: Upcoming", isOn = { prefs.rowUpcoming }) { appearance { prefs.rowUpcoming = it } }
-		b.toggle("Home: Favorites", isOn = { prefs.rowFavorites }) { appearance { prefs.rowFavorites = it } }
-		b.toggle("Animations", "Page, row and button motion", isOn = { prefs.animations }) { appearance { prefs.animations = it } }
-		b.action("Apply appearance now", "Otherwise applied when you leave Settings") { host.restart() }
+	/** Appearance is split into small groups, so the list never gets long. */
+	private enum class Look(val label: String, val icon: Int) {
+		LOOK("Look", app.lumen.player.R.drawable.ic_cat_palette),
+		HOME("Home & previews", app.lumen.player.R.drawable.ic_home),
+		CARDS("Cards & sizes", app.lumen.player.R.drawable.ic_cat_stack),
+		MENU("Menu & icons", app.lumen.player.R.drawable.ic_settings),
+	}
 
+	private var look = Look.LOOK
+
+	private fun buildAppearance(b: PanelBuilder) {
+		val pending = host.intent.getIntExtra(app.lumen.player.ui.MainActivity.EXTRA_FOCUS_ROW, -1)
+		if (pending >= 0) look = Look.LOOK
+
+		// The groups as small chips at the top.
+		val chips = LinearLayout(host).apply {
+			orientation = LinearLayout.HORIZONTAL
+			setPadding(Ui.dp(host, 10), 0, 0, Ui.dp(host, 6))
+		}
+		Look.entries.forEach { group ->
+			val chip = app.lumen.player.ui.Pills.compact(app.lumen.player.ui.Pills.create(chips, group.label, group.icon))
+			chip.isSelected = group == look
+			chip.setOnClickListener {
+				if (look != group) {
+					look = group
+					showSection(Section.APPEARANCE, focusList = false)
+					rows.post { ((rows.getChildAt(0) as? android.view.ViewGroup)?.getChildAt(0) as? android.view.ViewGroup)?.getChildAt(group.ordinal)?.requestFocus() }
+				}
+			}
+			if (group == look) chip.tag = "selected"
+		}
+		rows.addView(android.widget.HorizontalScrollView(host).apply {
+			isHorizontalScrollBarEnabled = false
+			clipToPadding = false
+			addView(chips)
+		})
+
+		when (look) {
+			Look.LOOK -> {
+				b.header("Colours and layout")
+				// Theme, menu position and font change right away (the screen is rebuilt and you stay here).
+				val themeRow = b.stepper("Theme", "Lolish amber · Glass (frosted pane over the artwork) · Li'Server purple · saved per user", value = { app.lumen.player.util.Themes.NAMES[prefs.theme.coerceIn(0, 2)] }) { d, _ ->
+					prefs.theme = (prefs.theme + d + 3) % 3
+					host.restart(openPage = "settings", focusRow = 0)
+				}
+				val navRow = b.stepper("Menu position", "Buttons on top, or a sidebar on the left · saved per user", value = { if (prefs.navPosition == 1) "Top" else "Left" }) { _, _ ->
+					prefs.navPosition = if (prefs.navPosition == 1) 0 else 1
+					host.restart(openPage = "settings", focusRow = 1)
+				}
+				b.header("Text")
+				val fontRow = b.stepper("Font", "Lolish, or one of ten popular fonts", value = { app.lumen.player.util.Fonts.of(prefs.font).label }) { d, _ ->
+					val all = app.lumen.player.util.Fonts.ALL
+					val index = all.indexOf(app.lumen.player.util.Fonts.of(prefs.font))
+					prefs.font = all[(index + d + all.size) % all.size].id
+					host.restart(openPage = "settings", focusRow = 2)
+				}
+				b.stepper("Text size", value = { "${prefs.textScale}%" }) { d, _ ->
+					appearance {
+						val index = (TEXT_SCALES.indexOf(prefs.textScale).takeIf { it >= 0 } ?: 2) + d
+						prefs.textScale = TEXT_SCALES[index.coerceIn(0, TEXT_SCALES.lastIndex)]
+					}
+				}
+				b.header("Extras")
+				b.toggle("Clock", "Top right corner of the menus (not while watching)", isOn = { prefs.showClock }) { appearance { prefs.showClock = it } }
+				b.toggle("Animations", "Page, row and button motion", isOn = { prefs.animations }) { appearance { prefs.animations = it } }
+				if (pending >= 0) {
+					host.intent.removeExtra(app.lumen.player.ui.MainActivity.EXTRA_FOCUS_ROW)
+					val target = when (pending) {
+						1 -> navRow
+						2 -> fontRow
+						else -> themeRow
+					}
+					target.post { target.requestFocus() }
+				}
+			}
+			Look.HOME -> {
+				b.header("Previews")
+				b.stepper("Previews", "After 8 seconds on a movie or show it plays in a big window; \"then play\" carries on in the player after 20", value = { PREVIEWS[prefs.previewMode.coerceIn(0, 2)] }) { d, _ ->
+					prefs.previewMode = (prefs.previewMode + d + 3) % 3
+				}
+				b.toggle("Preview sound", isOn = { prefs.previewSound }) { prefs.previewSound = it }
+				b.header("Info window")
+				b.stepper("Where", "The little window with what a film or show is about", value = { INFO_PLACES[prefs.infoPlacement.coerceIn(0, 5)] }) { d, _ ->
+					prefs.infoPlacement = (prefs.infoPlacement + d + INFO_PLACES.size) % INFO_PLACES.size
+				}
+				b.toggle("Slide in", "Animate the info window", isOn = { prefs.infoAnimated }) { prefs.infoAnimated = it }
+				b.header("Home page")
+				b.toggle("Big banner", "10 new titles, a fresh 10 every day", isOn = { prefs.showHero }) { appearance { prefs.showHero = it } }
+				b.stepper("Home rows", "Wide cards like the streaming apps, or posters", value = { if (prefs.homeWideCards) "Wide" else "Posters" }) { _, _ ->
+					appearance { prefs.homeWideCards = !prefs.homeWideCards }
+				}
+				b.toggle("Continue watching", isOn = { prefs.rowContinue }) { appearance { prefs.rowContinue = it } }
+				b.toggle("Next up", isOn = { prefs.rowNextUp }) { appearance { prefs.rowNextUp = it } }
+				b.toggle("Latest per library", isOn = { prefs.rowLatest }) { appearance { prefs.rowLatest = it } }
+				b.toggle("Upcoming", isOn = { prefs.rowUpcoming }) { appearance { prefs.rowUpcoming = it } }
+				b.toggle("Favorites", isOn = { prefs.rowFavorites }) { appearance { prefs.rowFavorites = it } }
+			}
+			Look.CARDS -> {
+				b.header("Sizes")
+				b.stepper("Poster size", "Tall cards: libraries, search, Home when Home rows = Posters", value = { SIZES5[prefs.posterSize.coerceIn(0, 4)] }) { d, _ ->
+					appearance { prefs.posterSize = (prefs.posterSize + d).coerceIn(0, 4) }
+				}
+				b.stepper("Wide tile size", "Wide cards: Home rows, Continue watching, episodes", value = { SIZES5[prefs.thumbSize.coerceIn(0, 4)] }) { d, _ ->
+					appearance { prefs.thumbSize = (prefs.thumbSize + d).coerceIn(0, 4) }
+				}
+				b.stepper("Selected card zoom", "How much the card you're on grows", value = { ZOOMS[prefs.cardZoom.coerceIn(0, 2)] }) { d, _ ->
+					appearance { prefs.cardZoom = (prefs.cardZoom + d).coerceIn(0, 2) }
+				}
+				b.header("On the cards")
+				b.toggle("Titles on cards", isOn = { prefs.showCardTitles }) { appearance { prefs.showCardTitles = it } }
+				b.toggle("Ratings on posters", isOn = { prefs.showRatings }) { appearance { prefs.showRatings = it } }
+				b.header("Libraries")
+				b.stepper("A–Z letters", "The letter column in Movies, Shows and other libraries", value = { RAILS[prefs.letterRail.coerceIn(0, 2)] }) { d, _ ->
+					appearance { prefs.letterRail = (prefs.letterRail + d + 3) % 3 }
+				}
+			}
+			Look.MENU -> {
+				b.header("Icons")
+				b.stepper("Icon size", "Menu and player buttons", value = { ICON_SIZES[prefs.iconSize.coerceIn(0, 3)] }) { d, _ ->
+					appearance { prefs.iconSize = (prefs.iconSize + d).coerceIn(0, 3) }
+				}
+				b.header("Sidebar (menu on the left)")
+				b.stepper("Sidebar size", "Compact fits more on screen", value = { SIDEBAR_SIZES[prefs.sidebarSize.coerceIn(0, 2)] }) { d, _ ->
+					appearance { prefs.sidebarSize = (prefs.sidebarSize + d).coerceIn(0, 2) }
+				}
+				b.stepper("Sidebar", value = { SIDEBAR[prefs.sidebarMode.coerceIn(0, 2)] }) { d, _ ->
+					appearance { prefs.sidebarMode = (prefs.sidebarMode + d + 3) % 3 }
+				}
+				b.header("Menu items")
+				b.action("Menu items", "Hold OK on any menu item to move, hide or change its icon", "Reset") {
+					Dialogs.confirm(host, "Reset the menu?", "Shows every item again in the default order, with the automatic icons.", "Reset") {
+						prefs.navOrder = emptyList()
+						prefs.navHidden = emptySet()
+						prefs.navIcons = emptyMap()
+						host.restart()
+					}
+				}
+			}
+		}
+		b.header("")
+		b.action("Apply now", "Size and layout changes are otherwise applied when you leave Settings") { host.restart() }
 	}
 
 	private fun buildPlayback(b: PanelBuilder) {
@@ -363,6 +435,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		val ICON_SIZES = listOf("Extra small", "Small", "Medium", "Large")
 		val SIZES5 = listOf("Small", "Medium", "Large", "Extra large", "Huge")
 		val ZOOMS = listOf("A little", "Big", "Bigger")
+		val INFO_PLACES = listOf("Auto (above or below)", "Above", "Below", "Left", "Right", "Off")
 		val RAILS = listOf("Left", "Right", "Off")
 		val TEXT_SCALES = listOf(85, 90, 100, 110, 120, 130)
 		val SIDEBAR = listOf("Always expanded", "Icons only", "Expand when focused")

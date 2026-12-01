@@ -55,7 +55,7 @@
 					android:layout_width="wrap_content"
 					android:layout_height="wrap_content"
 					android:layout_marginStart="12dp"
-					android:fontFamily="@font/fraunces_black_italic"
+					android:fontFamily="?attr/lumenFontDisplay"
 					android:maxLines="1"
 					android:textColor="?attr/lumenAccent"
 					android:textSize="22sp" />
@@ -104,7 +104,7 @@
 		android:layout_marginBottom="40dp"
 		android:alpha="0"
 		android:background="@drawable/bg_hud"
-		android:fontFamily="@font/dmsans_medium"
+		android:fontFamily="?attr/lumenFontMedium"
 		android:paddingStart="20dp"
 		android:paddingTop="12dp"
 		android:paddingEnd="20dp"

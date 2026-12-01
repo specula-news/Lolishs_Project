@@ -450,7 +450,7 @@
 			android:id="@+id/prompt_title"
 			android:layout_width="wrap_content"
 			android:layout_height="wrap_content"
-			android:fontFamily="@font/fraunces_black_italic"
+			android:fontFamily="?attr/lumenFontDisplay"
 			android:textColor="?attr/lumenText"
 			android:textSize="24sp" />
 
@@ -510,7 +510,7 @@
 				android:id="@+id/up_next_label"
 				android:layout_width="wrap_content"
 				android:layout_height="wrap_content"
-				android:fontFamily="@font/dmsans_bold"
+				android:fontFamily="?attr/lumenFontBold"
 				android:letterSpacing="0.12"
 				android:text="UP NEXT"
 				android:textColor="?attr/lumenAccent"
@@ -522,7 +522,7 @@
 				android:layout_height="wrap_content"
 				android:layout_marginTop="4dp"
 				android:ellipsize="end"
-				android:fontFamily="@font/fraunces_black_italic"
+				android:fontFamily="?attr/lumenFontDisplay"
 				android:maxLines="2"
 				android:maxWidth="360dp"
 				android:textColor="?attr/lumenText"

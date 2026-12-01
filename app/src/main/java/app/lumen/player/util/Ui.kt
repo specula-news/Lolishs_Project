@@ -11,19 +11,25 @@ import app.lumen.player.R
 
 /** Layout + typography helpers shared by all screens. */
 object Ui {
-	private var display: Typeface? = null
-	private var medium: Typeface? = null
-	private var bold: Typeface? = null
+	/** Fonts by resource id (the theme's fonts can change with Settings › Appearance › Font). */
+	private val fonts = HashMap<Int, Typeface>()
+
+	fun clearFonts() = fonts.clear()
+
+	/** The font a theme attribute (lumenFontBold…) points to, or [fallback]. */
+	private fun themeFont(context: Context, attr: Int, fallback: Typeface): Typeface {
+		val value = TypedValue()
+		if (!context.theme.resolveAttribute(attr, value, true) || value.resourceId == 0) return fallback
+		return fonts[value.resourceId] ?: (runCatching { ResourcesCompat.getFont(context, value.resourceId) }.getOrNull() ?: fallback)
+			.also { fonts[value.resourceId] = it }
+	}
 
 	fun dp(context: Context, value: Float): Int = (value * context.resources.displayMetrics.density + 0.5f).toInt()
 	fun dp(context: Context, value: Int): Int = dp(context, value.toFloat())
 
-	/** Heading face: Fraunces Black Italic in the amber theme, clean bold sans in Glass / purple. */
-	fun display(context: Context): Typeface {
-		if (Themes.current != Themes.AMBER) return bold(context)
-		return display ?: (runCatching { ResourcesCompat.getFont(context, R.font.fraunces_black_italic) }.getOrNull()
-			?: Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)).also { display = it }
-	}
+	/** Heading face: Fraunces Black Italic in the amber theme, bold sans in Glass / purple, or the chosen font. */
+	fun display(context: Context): Typeface =
+		themeFont(context, R.attr.lumenFontDisplay, Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
 
 	/** A palette color of the current theme (see res/values/attrs.xml). */
 	fun color(context: Context, attr: Int): Int {
@@ -35,12 +41,9 @@ object Ui {
 	fun colorList(context: Context, attr: Int): ColorStateList = ColorStateList.valueOf(color(context, attr))
 
 	fun medium(context: Context): Typeface =
-		medium ?: (runCatching { ResourcesCompat.getFont(context, R.font.dmsans_medium) }.getOrNull()
-			?: Typeface.create("sans-serif-medium", Typeface.NORMAL)).also { medium = it }
+		themeFont(context, R.attr.lumenFontMedium, Typeface.create("sans-serif-medium", Typeface.NORMAL))
 
-	fun bold(context: Context): Typeface =
-		bold ?: (runCatching { ResourcesCompat.getFont(context, R.font.dmsans_bold) }.getOrNull()
-			?: Typeface.DEFAULT_BOLD).also { bold = it }
+	fun bold(context: Context): Typeface = themeFont(context, R.attr.lumenFontBold, Typeface.DEFAULT_BOLD)
 
 	fun TextView.displayFont(): TextView = apply { typeface = display(context) }
 
