@@ -82,6 +82,8 @@ class TrendingPage(host: MainActivity) : Page(host) {
 		lateinit var view: LinearLayout
 		lateinit var frame: FrameLayout
 		lateinit var badge: TextView
+		lateinit var image: ImageView
+		var hasPicture = false
 		var owned: JfItem? = null
 		var playable: JfItem? = null
 		var checked = false
@@ -368,7 +370,15 @@ class TrendingPage(host: MainActivity) : Page(host) {
 		}, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 		val image = ImageView(host).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
 		frame.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-		Images.load(image, trend.image)
+		tile.image = image
+		val picture = trend.image
+		val loaded: (android.graphics.Bitmap?) -> Unit = { bitmap ->
+			tile.hasPicture = bitmap != null
+			if (bitmap == null) posterFromServer(tile)
+		}
+		// Li'Server's own posters need its certificate and sign-in; the rest load like any picture.
+		if (picture != null && li.isOwnUrl(picture)) Images.loadWith(image, picture, { li.fetchBytes(it) }, loaded)
+		else Images.load(image, picture, onLoaded = loaded)
 		val badge = TextView(host).apply {
 			typeface = Ui.bold(host)
 			setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -442,8 +452,17 @@ class TrendingPage(host: MainActivity) : Page(host) {
 			}
 		}
 		badge.visibility = View.VISIBLE
+		posterFromServer(tile)
 		// Focused while it was being looked up: start its info window / preview now.
 		if (onServer && tile.view.hasFocus()) onFocus(tile, true)
+	}
+
+	/** No poster from Li'Server / TVmaze, but the title is on the server: its own poster. */
+	private fun posterFromServer(tile: Tile) {
+		if (tile.hasPicture) return
+		val item = tile.owned ?: return
+		val url = host.api.posterUrl(host.session, item, 400) ?: return
+		Images.load(tile.image, url) { bitmap -> if (bitmap != null) tile.hasPicture = true }
 	}
 
 	/** OK: play what's on the server, open the show, or request it (Li'Server search). */

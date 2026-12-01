@@ -994,7 +994,7 @@ class LiServerPage(host: MainActivity) : Page(host) {
 		}
 		val image = ImageView(host).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
 		frame.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-		item.image?.let { Images.load(image, it) }
+		item.image?.let { url -> if (li.isOwnUrl(url)) Images.loadWith(image, url, { li.fetchBytes(it) }) else Images.load(image, url) }
 		val badge = when {
 			item.inLibrary -> "In library"
 			item.directMagnet != null && !item.isEpisode -> "1-click"

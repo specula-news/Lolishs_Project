@@ -80,6 +80,41 @@ object Images {
 	}
 
 	/**
+	 * Like [load], but the bytes come from [fetch] (e.g. a server with its own certificate and sign-in).
+	 * The picture is cached under [url] like any other.
+	 */
+	fun loadWith(view: ImageView, url: String?, fetch: (String) -> ByteArray?, onLoaded: ((Bitmap?) -> Unit)? = null) {
+		view.setTag(R.id.tag_image_url, url)
+		if (url.isNullOrBlank()) {
+			view.setImageDrawable(null)
+			onLoaded?.invoke(null)
+			return
+		}
+		memory.get(url)?.let {
+			view.setImageBitmap(it)
+			view.alpha = 1f
+			onLoaded?.invoke(it)
+			return
+		}
+		view.setImageDrawable(null)
+		executor.execute {
+			val bitmap = runCatching {
+				fromDisk(url) ?: fetch(url)?.let { bytes -> decode(bytes)?.also { runCatching { fileFor(url).writeBytes(bytes) } } }
+			}.onFailure { Log.d("Images", "Failed $url: ${it.message}") }.getOrNull()
+			if (bitmap != null) memory.put(url, bitmap)
+			main.post {
+				if (view.getTag(R.id.tag_image_url) != url) return@post
+				view.setImageBitmap(bitmap)
+				if (bitmap != null) {
+					view.alpha = 0f
+					view.animate().alpha(1f).setDuration(180L).start()
+				}
+				onLoaded?.invoke(bitmap)
+			}
+		}
+	}
+
+	/**
 	 * Loads [url] without a view, optionally transforming it on the loader thread (e.g. [Blur.soft]),
 	 * and hands the result to [onLoaded] on the main thread.
 	 */

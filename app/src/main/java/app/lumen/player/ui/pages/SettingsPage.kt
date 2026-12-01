@@ -229,7 +229,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		pendingSection = section
 		navRows.forEach { (key, row) -> row.isSelected = key == section }
 		sectionTitle.text = section.label
-		sectionAbout.text = section.about
+		sectionAbout.text = "${section.about}  ·  ◀ ▶ change a value  ·  BACK = back to the list"
 		val b = rowsBuilder
 		b.clear()
 		when (section) {

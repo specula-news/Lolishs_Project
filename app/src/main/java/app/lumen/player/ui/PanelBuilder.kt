@@ -69,7 +69,15 @@ class PanelBuilder(private val container: LinearLayout, private val compact: Boo
 		val row = row(title, detail)
 		value?.let { setValue(row, it) }
 		row.setOnClickListener { onClick() }
+		if (compact) stayOnSideKeys(row)
 		return row
+	}
+
+	/** Settings: ◀ ▶ on a row that has nothing to step through stays on it (BACK goes to the section list). */
+	private fun stayOnSideKeys(row: View) {
+		row.setOnKeyListener { _, keyCode, _ ->
+			keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+		}
 	}
 
 	/**
@@ -105,6 +113,19 @@ class PanelBuilder(private val container: LinearLayout, private val compact: Boo
 		row.setOnClickListener {
 			onChange(!isOn())
 			setValue(row, if (isOn()) "On" else "Off")
+		}
+		if (compact) {
+			// Settings: ◀ ▶ switch it too, like the other rows (instead of jumping to the section list).
+			row.findViewById<View>(R.id.row_left).visibility = View.VISIBLE
+			row.findViewById<View>(R.id.row_right).visibility = View.VISIBLE
+			row.setOnKeyListener { _, keyCode, event ->
+				if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return@setOnKeyListener false
+				if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+					onChange(!isOn())
+					setValue(row, if (isOn()) "On" else "Off")
+				}
+				true
+			}
 		}
 		return row
 	}

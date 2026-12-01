@@ -223,7 +223,7 @@ class LiServerApi(private val prefs: Prefs) {
 					isEpisode = episode,
 					title = if (episode) x.optString("show").ifBlank { x.optString("title") } else x.optString("title"),
 					subtitle = sub,
-					image = x.optString("image").takeIf { it.startsWith("http") },
+					image = absolute(x.optString("image")),
 					query = x.optString("query").takeIf { it.isNotBlank() && it != "null" },
 					directName = direct?.optString("name")?.takeIf { it.isNotBlank() },
 					directMagnet = direct?.optString("magnet")?.takeIf { it.isNotBlank() },
@@ -354,6 +354,35 @@ class LiServerApi(private val prefs: Prefs) {
 				throw LiServerException(code, error, message)
 			}
 			data
+		} finally {
+			connection.disconnect()
+		}
+	}
+
+	/** "/img/…" or "//host/…" from Li'Server as a full address. */
+	private fun absolute(raw: String?): String? {
+		val url = raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
+		return when {
+			url.startsWith("http://") || url.startsWith("https://") -> url
+			url.startsWith("//") -> "https:$url"
+			url.startsWith("/") -> base + url
+			else -> "$base/$url"
+		}
+	}
+
+	/** True for addresses on Li'Server itself (its posters need its certificate and the sign-in). */
+	fun isOwnUrl(url: String): Boolean = runCatching { URL(url).host.equals(URL(base).host, ignoreCase = true) }.getOrDefault(false)
+
+	/** A picture from Li'Server, with its certificate and the sign-in cookies. Blocking: call off the main thread. */
+	fun fetchBytes(url: String): ByteArray? {
+		val connection = open(URL(url))
+		try {
+			connection.connectTimeout = 10_000
+			connection.readTimeout = 20_000
+			val cookies = prefs.liServerCookies
+			if (cookies.isNotEmpty()) connection.setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+			if (connection.responseCode !in 200..299) return null
+			return connection.inputStream.use { it.readBytes() }
 		} finally {
 			connection.disconnect()
 		}
