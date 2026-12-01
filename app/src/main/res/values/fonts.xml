@@ -1,70 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Settings > Appearance > Font: laid over the theme (see util/Fonts.kt). Google Fonts, SIL OFL. -->
 <resources>
-	<style name="Font.Roboto">
+	<style name="Font.Roboto" parent="">
 		<item name="android:fontFamily">@font/font_roboto_regular</item>
 		<item name="lumenFontRegular">@font/font_roboto_regular</item>
 		<item name="lumenFontMedium">@font/font_roboto_regular</item>
 		<item name="lumenFontBold">@font/font_roboto_bold</item>
 		<item name="lumenFontDisplay">@font/font_roboto_bold</item>
 	</style>
-	<style name="Font.OpenSans">
+	<style name="Font.OpenSans" parent="">
 		<item name="android:fontFamily">@font/font_opensans_regular</item>
 		<item name="lumenFontRegular">@font/font_opensans_regular</item>
 		<item name="lumenFontMedium">@font/font_opensans_regular</item>
 		<item name="lumenFontBold">@font/font_opensans_bold</item>
 		<item name="lumenFontDisplay">@font/font_opensans_bold</item>
 	</style>
-	<style name="Font.Montserrat">
+	<style name="Font.Montserrat" parent="">
 		<item name="android:fontFamily">@font/font_montserrat_regular</item>
 		<item name="lumenFontRegular">@font/font_montserrat_regular</item>
 		<item name="lumenFontMedium">@font/font_montserrat_regular</item>
 		<item name="lumenFontBold">@font/font_montserrat_bold</item>
 		<item name="lumenFontDisplay">@font/font_montserrat_bold</item>
 	</style>
-	<style name="Font.Lato">
+	<style name="Font.Lato" parent="">
 		<item name="android:fontFamily">@font/font_lato_regular</item>
 		<item name="lumenFontRegular">@font/font_lato_regular</item>
 		<item name="lumenFontMedium">@font/font_lato_regular</item>
 		<item name="lumenFontBold">@font/font_lato_bold</item>
 		<item name="lumenFontDisplay">@font/font_lato_bold</item>
 	</style>
-	<style name="Font.Poppins">
+	<style name="Font.Poppins" parent="">
 		<item name="android:fontFamily">@font/font_poppins_regular</item>
 		<item name="lumenFontRegular">@font/font_poppins_regular</item>
 		<item name="lumenFontMedium">@font/font_poppins_regular</item>
 		<item name="lumenFontBold">@font/font_poppins_bold</item>
 		<item name="lumenFontDisplay">@font/font_poppins_bold</item>
 	</style>
-	<style name="Font.Inter">
+	<style name="Font.Inter" parent="">
 		<item name="android:fontFamily">@font/font_inter_regular</item>
 		<item name="lumenFontRegular">@font/font_inter_regular</item>
 		<item name="lumenFontMedium">@font/font_inter_regular</item>
 		<item name="lumenFontBold">@font/font_inter_bold</item>
 		<item name="lumenFontDisplay">@font/font_inter_bold</item>
 	</style>
-	<style name="Font.Oswald">
+	<style name="Font.Oswald" parent="">
 		<item name="android:fontFamily">@font/font_oswald_regular</item>
 		<item name="lumenFontRegular">@font/font_oswald_regular</item>
 		<item name="lumenFontMedium">@font/font_oswald_regular</item>
 		<item name="lumenFontBold">@font/font_oswald_bold</item>
 		<item name="lumenFontDisplay">@font/font_oswald_bold</item>
 	</style>
-	<style name="Font.Raleway">
+	<style name="Font.Raleway" parent="">
 		<item name="android:fontFamily">@font/font_raleway_regular</item>
 		<item name="lumenFontRegular">@font/font_raleway_regular</item>
 		<item name="lumenFontMedium">@font/font_raleway_regular</item>
 		<item name="lumenFontBold">@font/font_raleway_bold</item>
 		<item name="lumenFontDisplay">@font/font_raleway_bold</item>
 	</style>
-	<style name="Font.Nunito">
+	<style name="Font.Nunito" parent="">
 		<item name="android:fontFamily">@font/font_nunito_regular</item>
 		<item name="lumenFontRegular">@font/font_nunito_regular</item>
 		<item name="lumenFontMedium">@font/font_nunito_regular</item>
 		<item name="lumenFontBold">@font/font_nunito_bold</item>
 		<item name="lumenFontDisplay">@font/font_nunito_bold</item>
 	</style>
-	<style name="Font.Playfair">
+	<style name="Font.Playfair" parent="">
 		<item name="android:fontFamily">@font/font_playfair_regular</item>
 		<item name="lumenFontRegular">@font/font_playfair_regular</item>
 		<item name="lumenFontMedium">@font/font_playfair_regular</item>
