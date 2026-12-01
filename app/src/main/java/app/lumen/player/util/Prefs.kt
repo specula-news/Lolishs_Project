@@ -146,6 +146,11 @@ class Prefs(context: Context) {
 		get() = bool("ui_info_anim", true)
 		set(value) = putBool("ui_info_anim", value)
 
+	/** The small download window at the bottom: just the speed (true) or the full card. */
+	var miniCollapsed: Boolean
+		get() = bool("ui_mini_collapsed", false)
+		set(value) = putBool("ui_mini_collapsed", value)
+
 	/** Seconds on a card before its preview starts. */
 	var previewDelaySec: Int
 		get() = int("ui_preview_delay", 8)

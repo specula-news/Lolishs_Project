@@ -102,24 +102,50 @@ object Images {
 		val file = fileFor(url)
 		if (!file.exists()) return null
 		file.setLastModified(System.currentTimeMillis())
-		return BitmapFactory.decodeFile(file.absolutePath)
+		return decode(file.readBytes())
 	}
 
 	private fun download(url: String): Bitmap? {
-		val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-			connectTimeout = 8_000
-			readTimeout = 15_000
+		// Follows redirects, also from http to https (posters from other sites often move like that).
+		var address = url
+		repeat(4) {
+			val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+				connectTimeout = 8_000
+				readTimeout = 15_000
+				instanceFollowRedirects = false
+				setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android TV) LolishPlayer")
+				setRequestProperty("Accept", "image/*")
+			}
+			try {
+				val code = connection.responseCode
+				if (code in 300..399) {
+					val next = connection.getHeaderField("Location") ?: return null
+					address = URL(URL(address), next).toString()
+					return@repeat
+				}
+				if (code !in 200..299) return null
+				val bytes = connection.inputStream.use { it.readBytes() }
+				val bitmap = decode(bytes) ?: return null
+				runCatching { fileFor(url).writeBytes(bytes) }
+				return bitmap
+			} finally {
+				connection.disconnect()
+			}
 		}
-		try {
-			if (connection.responseCode !in 200..299) return null
-			val bytes = connection.inputStream.use { it.readBytes() }
-			val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-			runCatching { fileFor(url).writeBytes(bytes) }
-			return bitmap
-		} finally {
-			connection.disconnect()
-		}
+		return null
 	}
+
+	/** Decodes, shrinking very large pictures (huge posters) so they can't run the memory out. */
+	private fun decode(bytes: ByteArray): Bitmap? {
+		val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+		BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+		var sample = 1
+		while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_SIDE) sample *= 2
+		return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+	}
+
+	/** Pictures are decoded at most about this big (backdrops are 1920 wide, so they stay sharp). */
+	private const val MAX_SIDE = 1920
 
 	/** Keeps the disk cache under ~200 MB by deleting the least recently used files. */
 	private fun trimDisk() {

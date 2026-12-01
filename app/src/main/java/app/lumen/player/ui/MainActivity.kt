@@ -184,6 +184,10 @@ class MainActivity : BaseActivity() {
 
 		onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
 			override fun handleOnBackPressed() {
+				if (downloadMini?.view?.isFocused == true) {
+					leaveMini()
+					return
+				}
 				// BACK: other pages → Home; on Home → up to the menu; in the menu → "Exit?".
 				if (sidebar.findFocus() == null && page?.onBack() == true) return
 				val home = navItems.firstOrNull { it.key == "home" }
@@ -767,7 +771,26 @@ class MainActivity : BaseActivity() {
 				if (page?.focusFirst() == true) return true
 			}
 			val inNav = focused != null && isInside(focused, sidebar)
+			// The download window at the bottom: UP / LEFT go back into the page, OK makes it bigger or smaller.
+			val mini = downloadMini?.view?.takeIf { it.visibility == View.VISIBLE && it.isShown }
+			if (mini != null && focused === mini) {
+				when (code) {
+					KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT -> {
+						leaveMini()
+						return true
+					}
+					KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT -> return true
+				}
+				return super.dispatchKeyEvent(event)
+			}
 			if (focused != null && !inNav && page?.onKey(event) == true) return true
+			// One more DOWN at the very bottom of a page (a single press, not held) reaches the download window.
+			if (mini != null && focused != null && !inNav && code == KeyEvent.KEYCODE_DPAD_DOWN && event.repeatCount == 0 &&
+				!canScrollDown(focused) && android.view.FocusFinder.getInstance().findNextFocus(listRoot(focused), focused, View.FOCUS_DOWN) == null
+			) {
+				mini.requestFocus()
+				return true
+			}
 			// Left sidebar: RIGHT goes into the page, LEFT back to the sidebar, UP / DOWN stay put.
 			// Top bar: DOWN goes into the page, UP back to the bar, LEFT / RIGHT stay put.
 			val toPage = if (topNav) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_RIGHT
@@ -1139,24 +1162,36 @@ class MainActivity : BaseActivity() {
 	private class DownloadMini(val view: LinearLayout, val title: TextView, val line: TextView, val bar: android.widget.ProgressBar)
 	private var downloadMini: DownloadMini? = null
 	/** Downloads whose window you hid (OK on it); a new download brings it back. */
-	private var miniHidden: Set<String> = emptySet()
 
 	/** Shows how a Li'Server download is going while you're on another page; empty hides it. */
 	fun showDownloadMini(items: List<app.lumen.player.liserver.LiDownload>) {
+		miniItems = items
 		val active = items.filter { !it.isSeeding }
-		val hashes = active.map { it.hash }.toSet()
-		if (active.isEmpty()) miniHidden = emptySet()
-		if (active.isEmpty() || hashes.all { it in miniHidden }) {
-			downloadMini?.view?.let { v -> if (v.isFocused) content.requestFocus(); v.visibility = View.GONE }
+		if (active.isEmpty()) {
+			downloadMini?.view?.let { v ->
+				if (v.isFocused) leaveMini()
+				v.visibility = View.GONE
+			}
 			return
 		}
 		val mini = downloadMini ?: buildDownloadMini().also { downloadMini = it }
 		val first = active.maxByOrNull { it.speedMb } ?: active.first()
+		val speed = active.sumOf { it.speedMb }
+		// OK switches between the full card and just the speed (it stays at the bottom either way).
+		val small = prefs.miniCollapsed
+		mini.title.visibility = if (small) View.GONE else View.VISIBLE
+		mini.bar.visibility = if (small) View.GONE else View.VISIBLE
 		mini.title.text = if (active.size == 1) first.name else "${active.size} downloading  ·  ${first.name}"
-		mini.line.text = String.format(java.util.Locale.US, "%.0f%%   ↓ %.2f MB/s   ·   OK to hide", first.progress.coerceIn(0.0, 100.0), active.sumOf { it.speedMb })
+		mini.line.text = if (small) {
+			String.format(java.util.Locale.US, "↓ %.2f MB/s  ·  %d", speed, active.size)
+		} else {
+			String.format(java.util.Locale.US, "%.0f%%   ↓ %.2f MB/s   ·   OK = smaller", first.progress.coerceIn(0.0, 100.0), speed)
+		}
 		mini.bar.progress = (first.progress.coerceIn(0.0, 100.0) * 10).toInt()
+		mini.view.layoutParams = (mini.view.layoutParams as FrameLayout.LayoutParams).apply {
+			width = if (small) ViewGroup.LayoutParams.WRAP_CONTENT else Ui.dp(this@MainActivity, 300)
+		}
 		mini.view.visibility = View.VISIBLE
-		miniShown = hashes
 	}
 
 	private fun buildDownloadMini(): DownloadMini {
@@ -1194,11 +1229,9 @@ class MainActivity : BaseActivity() {
 		}
 		Ui.focusScale(view, 1.04f)
 		view.setOnClickListener {
-			// Hide it; it comes back with the next download.
-			miniHidden = miniShown
-			if (view.isFocused) content.requestFocus()
-			view.visibility = View.GONE
-			toast("Download window hidden")
+			prefs.miniCollapsed = !prefs.miniCollapsed
+			showDownloadMini(miniItems)
+			toast(if (prefs.miniCollapsed) "Download window: just the speed" else "Download window: full")
 		}
 		root.addView(view, FrameLayout.LayoutParams(Ui.dp(this, 300), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
 			setMargins(0, 0, Ui.dp(this@MainActivity, 26), Ui.dp(this@MainActivity, 22))
@@ -1206,8 +1239,36 @@ class MainActivity : BaseActivity() {
 		return DownloadMini(view, title, line, bar)
 	}
 
-	/** The downloads the window is showing now. */
-	private var miniShown: Set<String> = emptySet()
+	/** What the download window shows now (used again when OK makes it bigger or smaller). */
+	private var miniItems: List<app.lumen.player.liserver.LiDownload> = emptyList()
+
+	/** From the download window back to where the user was in the page. */
+	private fun leaveMini() {
+		val last = lastContentFocus?.get()
+		if (last != null && last.isAttachedToWindow && last.isShown && last.requestFocus()) return
+		if (page?.focusFirst() == true) return
+		selectedNav?.view?.requestFocus()
+	}
+
+	/** The list [view] is in (a grid or a scrolling page), else the whole page. */
+	private fun listRoot(view: View): ViewGroup {
+		var current = view.parent
+		while (current is View && current !== content) {
+			if (current is androidx.recyclerview.widget.RecyclerView || current is ScrollView) return current as ViewGroup
+			current = current.parent
+		}
+		return content
+	}
+
+	/** True when [view] sits in something that can still scroll down (so DOWN isn't at the bottom yet). */
+	private fun canScrollDown(view: View): Boolean {
+		var current = view.parent
+		while (current is View) {
+			if (current.canScrollVertically(1)) return true
+			current = current.parent
+		}
+		return false
+	}
 
 	fun drawable(id: Int): Drawable? = ContextCompat.getDrawable(this, id)
 

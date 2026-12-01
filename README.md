@@ -118,7 +118,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 - **Libraries:** poster grids with sort (newest added first by default, newest release, name and more) and filters. The choice is remembered for each library.
 - **Search, Favorites and Upcoming** have their own pages. Search can send the same words to Li'Server when something isn't on the server.
 - **Hold OK on any movie, show or episode** for a quick menu: Play / Resume, Play from the start, Show details, Add to favorites, Mark as watched, Track the show, and *Search on Li'Server* for episodes that aren't on the server yet.
-- **Trending:** what's popular right now (movies, and episodes airing today). Titles on your server are marked ✓ and play with OK; the rest show **Request**, which opens Li'Server's search for them. Trending comes from Li'Server, so it needs a Li'Server sign-in.
+- **Trending:** three rows: *Trending movies* (from Li'Server), *Trending TV shows* (the most followed shows with new episodes these days, from TVmaze) and *Airing today*. Titles on your server are marked ✓, get the preview and info window like everywhere else, and play with OK; the rest show **Request**, which opens Li'Server's search for them. The movies need a Li'Server sign-in; the shows don't.
 - **Title pages:**
   - poster art, logo, rating, runtime and genres
   - Play / Resume, Start over and which player to use
@@ -211,7 +211,7 @@ Li'Server is the Lolish download server: a torrent client with a search engine, 
   - **Search for other copies** if a download is stuck
   - **Delete**, with its files
 - When seeding is done, the file moves into the Jellyfin library by itself.
-- **Small speed window:** leave the Li'Server page while something downloads and a small window shows its progress and speed. Press OK on it to hide it.
+- **Small speed window:** leave the Li'Server page while something downloads and a small window in the bottom corner shows its progress and speed. Press DOWN at the bottom of any page to reach it; OK switches it between the full card and just the speed.
 
 ### Trending
 
