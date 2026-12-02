@@ -66,6 +66,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 
 - The app checks this GitHub page for new versions and shows what changed before you update.
 - **Older versions** (Settings › Updates & about) reinstalls one of the two previous versions if a new one doesn't suit you.
+- **Lolish's Manager** (Settings › Updates & about) installs and updates our other apps straight from their GitHub releases. For now that's [LolTube](https://github.com/specula-news/loltube), YouTube for the TV without ads. It shows the version you have and the newest one; OK installs, updates or opens it.
 
 ---
 
@@ -231,7 +232,7 @@ What airs today and what is trending, as tiles. Pick one to search for it straig
 | Playback | Default player, **Picture** (Auto / Fit / Zoom / Stretch), stutter detection, remember the player that works, play the next episode automatically, match frame rate, tunneled playback, seek step, remember subtitle and audio delay per video, VLC passthrough, engine used as external player |
 | Subtitles & audio | Show subtitles, preferred subtitle language, full ASS / SSA styling, size, position, style, colour, preferred audio language |
 | Li'Server | Open as TV screen or website, address, username, password (stored encrypted), sign in automatically, page zoom, forget the login |
-| Updates & about | **Check for updates**, check automatically, **Older versions** |
+| Updates & about | **Check for updates**, check automatically, **Older versions**, **Lolish's Manager** (install / update / open LolTube) |
 
 ---
 

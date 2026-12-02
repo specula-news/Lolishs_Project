@@ -7,6 +7,11 @@
 	<!-- In-app updates from GitHub Releases (Android asks the user to confirm each install). -->
 	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+	<!-- Lolish's Manager: sees whether our other apps (LolTube) are installed, and which version. -->
+	<queries>
+		<package android:name="app.loltube.tv" />
+	</queries>
+
 	<!-- Runs on Android TV / Google TV / Fire TV, but does not require any of these. -->
 	<uses-feature
 		android:name="android.software.leanback"

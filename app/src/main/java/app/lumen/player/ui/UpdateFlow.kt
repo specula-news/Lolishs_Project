@@ -103,6 +103,9 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 			.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
 	}
 
+	/** Lolish's Manager: install or update another app of ours (same steps as an update). */
+	fun installApp(release: Release) = start(release)
+
 	/** Call from onResume: continues after the user allowed "Install unknown apps". */
 	fun onResume() {
 		val release = waitingForPermission ?: return
@@ -138,9 +141,9 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 		AlertDialog.Builder(activity)
 			.setTitle("Allow updates")
 			.setMessage(
-				"Android needs your OK before Lolish's Project can install its own updates.\n\n" +
+				"Android needs your OK before Lolish's Project can install updates and apps.\n\n" +
 					"On the next screen turn on \"Allow from this source\" (or \"Unknown sources\") for Lolish's Project, then press Back. " +
-					"The update continues automatically."
+					"It continues automatically."
 			)
 			.setPositiveButton("Open settings") { _, _ -> openInstallPermission(release) }
 			.setNeutralButton("Try anyway") { _, _ -> download(release) }
@@ -174,6 +177,7 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 			isIndeterminate = release.apkSize <= 0
 			progressTintList = Ui.colorList(activity, R.attr.lumenAccent)
 		}
+		val own = release.packageName == null
 		val label = TextView(activity).apply {
 			text = "Downloading ${release.version}…"
 			setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -188,7 +192,7 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 		}
 		var downloadJob: Job? = null
 		val dialog = AlertDialog.Builder(activity)
-			.setTitle("Updating Lolish's Project")
+			.setTitle(if (own) "Updating Lolish's Project" else "Installing ${release.appName} ${release.version}")
 			.setView(box)
 			.setNegativeButton("Cancel") { _, _ -> downloadJob?.cancel() }
 			.setCancelable(false)
@@ -202,16 +206,16 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 					}
 				}
 				label.text = "Starting the installer…"
-				withContext(Dispatchers.IO) { Updater.install(activity, apk) }
+				withContext(Dispatchers.IO) { Updater.install(activity, apk, release.packageName ?: activity.packageName) }
 				dialog.dismiss()
-				toast("Confirm the update on the next screen")
+				toast(if (own) "Confirm the update on the next screen" else "Confirm ${release.appName} on the next screen")
 			} catch (e: CancellationException) {
 				dialog.dismiss()
 				throw e
 			} catch (e: Exception) {
 				dialog.dismiss()
 				AlertDialog.Builder(activity)
-					.setTitle("Update failed")
+					.setTitle(if (own) "Update failed" else "Couldn't install ${release.appName}")
 					.setMessage(e.message ?: e.javaClass.simpleName)
 					.setPositiveButton("Try again") { _, _ -> download(release) }
 					.setNegativeButton("Close", null)

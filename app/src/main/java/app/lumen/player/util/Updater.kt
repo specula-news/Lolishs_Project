@@ -18,8 +18,20 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** A build published on GitHub Releases by the "Build APK" workflow. */
-data class Release(val tag: String, val version: String, val notes: String, val apkUrl: String, val apkSize: Long, val versionCode: Int = 0)
+/**
+ * A build published on GitHub Releases by the "Build APK" workflow. [packageName] is null for this
+ * app itself, or the package of another app installed through Lolish's Manager.
+ */
+data class Release(
+	val tag: String,
+	val version: String,
+	val notes: String,
+	val apkUrl: String,
+	val apkSize: Long,
+	val versionCode: Int = 0,
+	val appName: String = "Lolish's Project",
+	val packageName: String? = null,
+)
 
 /**
  * Self-update from GitHub Releases: every push to main builds the APKs and publishes them as a
@@ -69,6 +81,39 @@ object Updater {
 				}
 			}
 			null
+		} finally {
+			connection.disconnect()
+		}
+	}
+
+	/** The newest release of another app of ours (Lolish's Manager), or null if it has no APK yet. */
+	suspend fun latestOf(app: ManagedApp): Release? = withContext(Dispatchers.IO) {
+		val connection = (URL("https://api.github.com/repos/${app.repo}/releases/latest").openConnection() as HttpURLConnection).apply {
+			connectTimeout = 10_000
+			readTimeout = 15_000
+			setRequestProperty("Accept", "application/vnd.github+json")
+			setRequestProperty("User-Agent", USER_AGENT)
+		}
+		try {
+			val code = connection.responseCode
+			if (code == 404) return@withContext null
+			if (code !in 200..299) throw IOException("GitHub answered HTTP $code")
+			val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+			val tag = json.optString("tag_name")
+			val assets = json.optJSONArray("assets") ?: return@withContext null
+			val apks = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }.filter { it.optString("name").endsWith(".apk") }
+			// The release build when there are several (debug / release).
+			val asset = apks.firstOrNull { it.optString("name").contains("release", ignoreCase = true) } ?: apks.firstOrNull()
+				?: return@withContext null
+			Release(
+				tag = tag,
+				version = tag.trimStart('v', 'V'),
+				notes = cleanNotes(json.optString("body").takeIf { it != "null" }.orEmpty()),
+				apkUrl = asset.optString("browser_download_url"),
+				apkSize = asset.optLong("size", -1L),
+				appName = app.name,
+				packageName = app.packageName,
+			)
 		} finally {
 			connection.disconnect()
 		}
@@ -127,9 +172,10 @@ object Updater {
 
 	/** Downloads the APK into the cache; [onProgress] gets 0..100 on the IO thread. */
 	suspend fun download(context: Context, release: Release, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
-		val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+		// This app's updates and other apps' installs each have their own folder (only the newest is kept).
+		val dir = File(context.cacheDir, if (release.packageName == null) "updates" else "apps/${release.packageName}").apply { mkdirs() }
 		dir.listFiles()?.forEach { it.delete() }
-		val file = File(dir, "update.apk")
+		val file = File(dir, if (release.packageName == null) "update.apk" else "app.apk")
 		val connection = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
 			connectTimeout = 15_000
 			readTimeout = 30_000
@@ -176,14 +222,19 @@ object Updater {
 	fun canInstall(context: Context): Boolean =
 		Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 
-	/** Hands the APK to the system installer; [UpdateReceiver] shows its confirmation screen. */
-	fun install(context: Context, apk: File) {
+	/**
+	 * Hands the APK to the system installer; [UpdateReceiver] shows its confirmation screen.
+	 * [packageName]: this app (an update) or another app of ours (Lolish's Manager).
+	 */
+	fun install(context: Context, apk: File, packageName: String = context.packageName) {
 		val installer = context.packageManager.packageInstaller
 		val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-			setAppPackageName(context.packageName)
+			setAppPackageName(packageName)
 			setSize(apk.length())
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setInstallReason(PackageManager.INSTALL_REASON_USER)
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && packageName == context.packageName) {
+				setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+			}
 		}
 		val sessionId = installer.createSession(params)
 		val session = installer.openSession(sessionId)
@@ -226,11 +277,18 @@ class UpdateReceiver : BroadcastReceiver() {
 					}
 				}
 			}
-			PackageInstaller.STATUS_SUCCESS -> Unit // Installed; the new version starts next time the app is opened.
-			PackageInstaller.STATUS_FAILURE_ABORTED -> Toast.makeText(context, "Update cancelled", Toast.LENGTH_SHORT).show()
+			PackageInstaller.STATUS_SUCCESS -> {
+				// Another app (Lolish's Manager) is ready; this app's own update restarts it anyway.
+				val installed = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
+				if (installed != null && installed != context.packageName) {
+					val name = AppManager.APPS.firstOrNull { it.packageName == installed }?.name ?: "The app"
+					Toast.makeText(context, "$name is installed", Toast.LENGTH_SHORT).show()
+				}
+			}
+			PackageInstaller.STATUS_FAILURE_ABORTED -> Toast.makeText(context, "Installation cancelled", Toast.LENGTH_SHORT).show()
 			else -> {
 				val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "error $status"
-				Toast.makeText(context, "Update failed: $message", Toast.LENGTH_LONG).show()
+				Toast.makeText(context, "Installation failed: $message", Toast.LENGTH_LONG).show()
 			}
 		}
 	}

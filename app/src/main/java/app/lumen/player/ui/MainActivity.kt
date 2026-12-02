@@ -1307,6 +1307,9 @@ class MainActivity : BaseActivity() {
 
 	fun showOlderVersions() = updates.olderVersions()
 
+	/** Lolish's Manager: install or update another app of ours. */
+	fun installRelease(release: app.lumen.player.util.Release) = updates.installApp(release)
+
 	/** Rebuilds the screen (new theme / layout); [openPage] / [focusRow] bring you back where you were. */
 	fun restart(openPage: String? = null, focusRow: Int = -1) {
 		startActivity(Intent(this, MainActivity::class.java).apply {

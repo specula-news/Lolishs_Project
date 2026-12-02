@@ -12,6 +12,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import app.lumen.player.BuildConfig
 import app.lumen.player.R
 import app.lumen.player.engine.PlayerMode
@@ -131,7 +133,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		PLAYBACK("Playback", R.drawable.ic_play, "Watching", "Player, picture, frame rate and seeking"),
 		SUBTITLES("Subtitles & audio", R.drawable.ic_subtitles, "Watching", "Languages, size and style"),
 		LISERVER("Li'Server", R.drawable.ic_download, "More", "The torrent screen and its sign-in"),
-		ABOUT("Updates & about", R.drawable.ic_refresh, "More", "Version, updates and older versions"),
+		ABOUT("Updates & about", R.drawable.ic_refresh, "More", "Version, updates, older versions and Lolish's Manager (our other apps)"),
 	}
 
 	private var pendingSection: Section? = null
@@ -518,11 +520,89 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			prefs.autoUpdateCheck = it
 		}
 		b.action("Older versions", "Go back to one of the last versions if a new one misbehaves") { host.showOlderVersions() }
+		b.header("Lolish's Manager")
+		managedRefresh.clear()
+		app.lumen.player.util.AppManager.APPS.forEach { managedApp(b, it) }
 		b.header("About")
 		b.note(
 			"Lolish's Project ${BuildConfig.VERSION_NAME} (${host.packageName})\n" +
 				"Also works as the external player for the Jellyfin app: Settings → Playback → Video player → External app."
 		)
+	}
+
+	/** Lolish's Manager rows to bring up to date when the user comes back (e.g. after installing). */
+	private val managedRefresh = mutableListOf<() -> Unit>()
+
+	override fun onReturn() {
+		managedRefresh.forEach { it() }
+	}
+
+	/** One of our other apps: installed version, the newest on GitHub, and OK to install / update / open it. */
+	private fun managedApp(b: PanelBuilder, app: app.lumen.player.util.ManagedApp) {
+		var latest: app.lumen.player.util.Release? = null
+		var checked = false
+		lateinit var row: View
+		fun refresh() {
+			val installed = app.lumen.player.util.AppManager.installedVersion(host, app)
+			val newest = latest?.version
+			val newer = newest != null && (installed == null || app.lumen.player.util.Updater.isNewer(newest, installed))
+			val status = when {
+				!checked -> if (installed == null) "not installed · checking GitHub…" else "you have $installed · checking GitHub…"
+				installed == null && newest != null -> "not installed · newest is $newest"
+				installed == null -> "not installed · couldn't reach GitHub"
+				newer -> "you have $installed · $newest is ready"
+				newest == null -> "you have $installed"
+				else -> "you have $installed · up to date"
+			}
+			row.findViewById<TextView>(R.id.row_detail).apply {
+				text = "${app.about} · $status"
+				visibility = View.VISIBLE
+			}
+			row.findViewById<TextView>(R.id.row_value).apply {
+				text = when {
+					installed == null -> "Install"
+					newer -> "Update"
+					else -> "Open"
+				}
+				visibility = View.VISIBLE
+			}
+		}
+		row = b.action(app.name, app.about, "…") {
+			val installed = app.lumen.player.util.AppManager.installedVersion(host, app)
+			val newest = latest
+			val newer = newest != null && (installed == null || app.lumen.player.util.Updater.isNewer(newest.version, installed))
+			val choices = mutableListOf<Pair<String, () -> Unit>>()
+			if (newest != null && newer) {
+				choices += (if (installed == null) "Install ${app.name} ${newest.version}" else "Update to ${newest.version}") to { host.installRelease(newest) }
+			}
+			if (installed != null) {
+				choices += "Open ${app.name}" to {
+					if (!app.lumen.player.util.AppManager.open(host, app)) host.toast("Couldn't open ${app.name}")
+				}
+			}
+			if (newest != null && !newer) choices += "Install ${newest.version} again" to { host.installRelease(newest) }
+			if (choices.isEmpty()) {
+				host.toast(if (checked) "Couldn't reach GitHub (${app.repo}). Try again in a moment." else "Checking GitHub…")
+				return@action
+			}
+			val title = buildString {
+				append(app.name)
+				if (installed != null) append("  ·  you have $installed")
+				if (newest != null) append("  ·  newest ${newest.version}")
+			}
+			android.app.AlertDialog.Builder(host)
+				.setTitle(title)
+				.setItems(choices.map { it.first }.toTypedArray()) { _, which -> choices[which].second() }
+				.setNegativeButton("Close", null)
+				.show()
+		}
+		refresh()
+		host.lifecycleScope.launch {
+			latest = runCatching { app.lumen.player.util.Updater.latestOf(app) }.getOrNull()
+			checked = true
+			if (row.isAttachedToWindow) refresh()
+		}
+		managedRefresh += { if (row.isAttachedToWindow) refresh() }
 	}
 
 	/** The next / previous value in [values] (from the nearest one when the saved value isn't listed). */
