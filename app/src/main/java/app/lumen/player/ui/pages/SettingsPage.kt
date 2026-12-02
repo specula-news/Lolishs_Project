@@ -22,7 +22,11 @@ import app.lumen.player.ui.Dialogs
 import app.lumen.player.ui.MainActivity
 import app.lumen.player.ui.PanelBuilder
 import app.lumen.player.ui.TvScrollView
+import app.lumen.player.util.AppManager
+import app.lumen.player.util.ManagedApp
 import app.lumen.player.util.Prefs
+import app.lumen.player.util.Release
+import app.lumen.player.util.Updater
 import app.lumen.player.util.SecureStore
 import app.lumen.player.util.Ui
 import java.util.Locale
@@ -522,7 +526,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		b.action("Older versions", "Go back to one of the last versions if a new one misbehaves") { host.showOlderVersions() }
 		b.header("Lolish's Manager")
 		managedRefresh.clear()
-		app.lumen.player.util.AppManager.APPS.forEach { managedApp(b, it) }
+		AppManager.APPS.forEach { managedApp(b, it) }
 		b.header("About")
 		b.note(
 			"Lolish's Project ${BuildConfig.VERSION_NAME} (${host.packageName})\n" +
@@ -538,14 +542,14 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 	}
 
 	/** One of our other apps: installed version, the newest on GitHub, and OK to install / update / open it. */
-	private fun managedApp(b: PanelBuilder, app: app.lumen.player.util.ManagedApp) {
-		var latest: app.lumen.player.util.Release? = null
+	private fun managedApp(b: PanelBuilder, managed: ManagedApp) {
+		var latest: Release? = null
 		var checked = false
 		lateinit var row: View
 		fun refresh() {
-			val installed = app.lumen.player.util.AppManager.installedVersion(host, app)
+			val installed = AppManager.installedVersion(host, managed)
 			val newest = latest?.version
-			val newer = newest != null && (installed == null || app.lumen.player.util.Updater.isNewer(newest, installed))
+			val newer = newest != null && (installed == null || Updater.isNewer(newest, installed))
 			val status = when {
 				!checked -> if (installed == null) "not installed · checking GitHub…" else "you have $installed · checking GitHub…"
 				installed == null && newest != null -> "not installed · newest is $newest"
@@ -555,7 +559,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				else -> "you have $installed · up to date"
 			}
 			row.findViewById<TextView>(R.id.row_detail).apply {
-				text = "${app.about} · $status"
+				text = "${managed.about} · $status"
 				visibility = View.VISIBLE
 			}
 			row.findViewById<TextView>(R.id.row_value).apply {
@@ -567,26 +571,26 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				visibility = View.VISIBLE
 			}
 		}
-		row = b.action(app.name, app.about, "…") {
-			val installed = app.lumen.player.util.AppManager.installedVersion(host, app)
+		row = b.action(managed.name, managed.about, "…") {
+			val installed = AppManager.installedVersion(host, managed)
 			val newest = latest
-			val newer = newest != null && (installed == null || app.lumen.player.util.Updater.isNewer(newest.version, installed))
+			val newer = newest != null && (installed == null || Updater.isNewer(newest.version, installed))
 			val choices = mutableListOf<Pair<String, () -> Unit>>()
 			if (newest != null && newer) {
-				choices += (if (installed == null) "Install ${app.name} ${newest.version}" else "Update to ${newest.version}") to { host.installRelease(newest) }
+				choices += (if (installed == null) "Install ${managed.name} ${newest.version}" else "Update to ${newest.version}") to { host.installRelease(newest) }
 			}
 			if (installed != null) {
-				choices += "Open ${app.name}" to {
-					if (!app.lumen.player.util.AppManager.open(host, app)) host.toast("Couldn't open ${app.name}")
+				choices += "Open ${managed.name}" to {
+					if (!AppManager.open(host, managed)) host.toast("Couldn't open ${managed.name}")
 				}
 			}
 			if (newest != null && !newer) choices += "Install ${newest.version} again" to { host.installRelease(newest) }
 			if (choices.isEmpty()) {
-				host.toast(if (checked) "Couldn't reach GitHub (${app.repo}). Try again in a moment." else "Checking GitHub…")
+				host.toast(if (checked) "Couldn't reach GitHub (${managed.repo}). Try again in a moment." else "Checking GitHub…")
 				return@action
 			}
 			val title = buildString {
-				append(app.name)
+				append(managed.name)
 				if (installed != null) append("  ·  you have $installed")
 				if (newest != null) append("  ·  newest ${newest.version}")
 			}
@@ -598,7 +602,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		}
 		refresh()
 		host.lifecycleScope.launch {
-			latest = runCatching { app.lumen.player.util.Updater.latestOf(app) }.getOrNull()
+			latest = runCatching { Updater.latestOf(managed) }.getOrNull()
 			checked = true
 			if (row.isAttachedToWindow) refresh()
 		}
