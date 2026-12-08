@@ -988,7 +988,18 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		newEngine.listener = this
 		newEngine.attach(videoContainer)
 		newEngine.setScaleMode(scaleMode)
-		newEngine.load(request, subtitlesForEngine, startPositionMs)
+		try {
+			newEngine.load(request, subtitlesForEngine, startPositionMs)
+		} catch (t: Throwable) {
+			// A stream the engine can't even start (an unknown format): never close the app over it.
+			if (isLive && kind == EngineKind.EXO) {
+				showToast("Trying VLC for this channel")
+				startEngine(EngineKind.VLC, 0L)
+				return
+			}
+			showError("Couldn't start this stream with ${newEngine.name} (${t.message ?: t.javaClass.simpleName}).", startPositionMs)
+			return
+		}
 		applySyncAndSpeed(newEngine)
 	}
 

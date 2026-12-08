@@ -101,6 +101,10 @@ dependencies {
 	// Primary engine: Media3 ExoPlayer (hardware decode, HDR/Dolby Vision, passthrough)
 	implementation("androidx.media3:media3-exoplayer:1.11.1")
 	implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+	// Live TV streams: DASH (.mpd), SmoothStreaming (.ism) and RTSP
+	implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
+	implementation("androidx.media3:media3-exoplayer-smoothstreaming:1.11.1")
+	implementation("androidx.media3:media3-exoplayer-rtsp:1.11.1")
 	implementation("androidx.media3:media3-ui:1.11.1")
 	// FFmpeg audio decoders (DTS, TrueHD, AC3/E-AC3, FLAC, ALAC...) used when the AVR/TV can't take the bitstream
 	implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
