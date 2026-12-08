@@ -96,7 +96,7 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 		LiveTv.addListener(changed)
 		render()
 		host.lifecycleScope.launch {
-			LiveTv.loadSaved(host)
+			LiveTv.loadSaved(host, prefs)
 			render()
 			if (prefs.liveSource != 1) loadJellyfin()
 			resumeLastChannel()
@@ -169,7 +169,7 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 	private fun statusText(count: Int): String = when {
 		LiveTv.refreshing -> "Updating channels and guide…"
 		count == 0 -> ""
-		prefs.liveUpdated > 0 && !prefs.liveM3u.isNullOrBlank() ->
+		prefs.liveUpdated > 0 && LiveTv.playlists(prefs).isNotEmpty() ->
 			"$count channels  ·  guide updated ${DateFormat.getTimeFormat(host).format(Date(prefs.liveUpdated))}" +
 				if (System.currentTimeMillis() - prefs.liveUpdated > 20 * 3_600_000L) " (${relativeDay(prefs.liveUpdated)})" else ""
 		else -> "$count channels"
@@ -183,25 +183,42 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 		val favorites = prefs.liveFavorites
 		val favCount = all.count { it.key in favorites }
 		if (favCount > 0) names[FAVORITES] = favCount
+		// Several playlists: one group each, then the playlists' own groups.
+		val lists = LiveTv.playlists(prefs)
+		if (lists.size > 1) lists.forEach { list ->
+			val count = all.count { it.playlistId == list.id }
+			if (count > 0) {
+				names[PLAYLIST + list.id] = count
+				playlistNames[PLAYLIST + list.id] = "▸ ${list.name}"
+			}
+		}
 		all.forEach { channel ->
 			val g = channel.group ?: return@forEach
 			names[g] = (names[g] ?: 0) + 1
 		}
 		val focusedGroup = groupRows.entries.firstOrNull { it.value.hasFocus() }?.key
-		if (groupRows.keys.toList() == names.keys.toList()) {
+		val signature = names.keys.joinToString("|") + "#" + names.keys.joinToString("|") { playlistNames[it] ?: it }
+		if (signature == groupSignature) {
 			// Same groups: only the counts change.
 			names.forEach { (name, count) -> (groupRows[name]?.getTag(R.id.tag_image_url) as? TextView)?.text = count.toString() }
 			groupRows.forEach { (name, row) -> row.isSelected = name == group }
 			return
 		}
+		groupSignature = signature
 		groups.removeAllViews()
 		groupRows.clear()
-		names.forEach { (name, count) -> groupRows[name] = groupRow(name, count) }
+		names.forEach { (name, count) -> groupRows[name] = groupRow(name, count, playlistNames[name] ?: name) }
 		groupRows.forEach { (name, row) -> row.isSelected = name == group }
 		focusedGroup?.let { groupRows[it]?.requestFocus() }
 	}
 
-	private fun groupRow(name: String, count: Int): View {
+	/** The groups shown now (keys and labels), to rebuild them only when they change. */
+	private var groupSignature = ""
+
+	/** Labels of the playlist groups ("pl:<id>" → "▸ Sport"). */
+	private val playlistNames = HashMap<String, String>()
+
+	private fun groupRow(name: String, count: Int, label: String): View {
 		val row = LinearLayout(host).apply {
 			orientation = LinearLayout.HORIZONTAL
 			gravity = Gravity.CENTER_VERTICAL
@@ -211,7 +228,7 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 			setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 10), 0)
 		}
 		row.addView(TextView(host).apply {
-			text = name
+			text = label
 			maxLines = 1
 			ellipsize = TextUtils.TruncateAt.END
 			typeface = Ui.medium(host)
@@ -257,7 +274,7 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 		val next = when (group) {
 			ALL -> all
 			FAVORITES -> all.filter { it.key in favorites }
-			else -> all.filter { it.group == group }
+			else -> if (group.startsWith(PLAYLIST)) all.filter { it.playlistId == group.removePrefix(PLAYLIST) } else all.filter { it.group == group }
 		}
 		val same = next.size == shown.size && next.indices.all { next[it].key == shown[it].key }
 		shown = next
@@ -336,7 +353,9 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 		if (current == null && later.isEmpty()) {
 			info.addView(text(
 				if (channel.jellyfinId != null) "Loading the guide…" else "No guide for this channel." +
-					if (prefs.liveEpg.isNullOrBlank() && LiveTv.epgFromPlaylist == null) "\nAdd a TV guide link in Settings › Live TV." else "",
+					if (channel.playlistId != null && LiveTv.epgInPlaylists[channel.playlistId] == null &&
+						LiveTv.playlists(prefs).firstOrNull { it.id == channel.playlistId }?.epg.isNullOrBlank()
+					) "\nAdd a TV guide link to the playlist in Settings › Live TV." else "",
 				13.5f, R.attr.lumenText3,
 			).apply { setPadding(0, Ui.dp(host, 14), 0, 0) })
 		}
@@ -548,5 +567,6 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 		const val ALL = "All channels"
 		const val FAVORITES = "★ Favourites"
 		const val PAYLOAD_TIME = "time"
+		const val PLAYLIST = "pl:"
 	}
 }

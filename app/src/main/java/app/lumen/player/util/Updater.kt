@@ -29,7 +29,7 @@ data class Release(
 	val apkUrl: String,
 	val apkSize: Long,
 	val versionCode: Int = 0,
-	val appName: String = "Lolish's Project",
+	val appName: String = "Lolflix",
 	val packageName: String? = null,
 )
 
@@ -40,7 +40,7 @@ data class Release(
  */
 object Updater {
 	const val REPO = "specula-news/Lumen"
-	private const val USER_AGENT = "LolishProject-Updater"
+	private const val USER_AGENT = "Lolflix-Updater"
 
 	val currentVersion: String get() = BuildConfig.VERSION_NAME
 

@@ -37,7 +37,7 @@ class LaunchActivity : Activity() {
 			setPadding(pad, pad / 2, pad, pad / 2)
 		}
 		root.addView(TextView(this).apply {
-			text = "Lolish's Project stopped last time"
+			text = "Lolflix stopped last time"
 			setTextColor(Color.rgb(240, 166, 58))
 			setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
 			typeface = Typeface.DEFAULT_BOLD

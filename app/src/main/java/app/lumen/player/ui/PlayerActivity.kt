@@ -720,19 +720,33 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		lifecycleScope.launch {
 			val position = engine?.positionMs?.takeIf { it > 0 } ?: lastKnownPositionMs
 			try {
+				var savedNote = "${language.english} subtitles on"
 				val sub = if (choice.serverId != null) serverSubtitle(language, choice.serverId) else {
 					val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.lumen.player.util.SubtitleFinder.download(choice, language) }
-					val dir = java.io.File(cacheDir, "subs").apply { mkdirs() }
-					// Old downloads (over a week) are cleaned up.
-					dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 7L * 86_400_000L }?.forEach { it.delete() }
-					val name = (metadata?.itemId ?: "video").take(32)
-					val file = java.io.File(dir, "$name-${language.os}-${System.currentTimeMillis()}.${choice.format.ifBlank { "srt" }}")
-					kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.writeText(text, Charsets.UTF_8) }
-					ExternalSubtitle(Uri.fromFile(file), "${language.english} · ${choice.source}", language.iso3, enabled = true)
+					val format = choice.format.ifBlank { "srt" }
+					// Saved on the server, next to the video (when this account may), so it's there for good.
+					val (uploaded, onServer) = saveSubtitleOnServer(language, format, text, choice.hearingImpaired)
+					if (onServer != null) {
+						savedNote = "${language.english} subtitles on · saved next to the video"
+						onServer
+					} else {
+						// Not allowed (or no server): only for watching now, in a temporary file.
+						val dir = java.io.File(cacheDir, "subs").apply { mkdirs() }
+						dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 7L * 86_400_000L }?.forEach { it.delete() }
+						val name = (metadata?.itemId ?: "video").take(32)
+						val file = java.io.File(dir, "$name-${language.os}-${System.currentTimeMillis()}.$format")
+						kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.writeText(text, Charsets.UTF_8) }
+						savedNote = when {
+							uploaded -> "${language.english} subtitles on · saved next to the video (the server lists it in a moment)"
+							metadata != null && session != null -> "${language.english} subtitles on · only for now (this account can't save subtitles on the server)"
+							else -> savedNote
+						}
+						ExternalSubtitle(Uri.fromFile(file), "${language.english} · ${choice.source}", language.iso3, enabled = true)
+					}
 				}
 				subtitlesForEngine = subtitlesForEngine.map { it.copy(enabled = false) } + sub
 				startEngine(engineKind, position)
-				showToast("${language.english} subtitles on")
+				showToast(savedNote)
 			} catch (e: kotlinx.coroutines.CancellationException) {
 				throw e
 			} catch (e: Exception) {
@@ -740,6 +754,33 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				if (wasPlaying) engine?.play()
 			}
 		}
+	}
+
+	/**
+	 * Uploads a downloaded subtitle to Jellyfin, which saves it next to the video. Returns whether the
+	 * server took it, and the server's copy to play (null when it isn't listed yet, or wasn't saved).
+	 */
+	private suspend fun saveSubtitleOnServer(
+		language: app.lumen.player.util.SubLanguage,
+		format: String,
+		text: String,
+		hearingImpaired: Boolean,
+	): Pair<Boolean, ExternalSubtitle?> {
+		val meta = metadata ?: return false to null
+		val currentSession = session ?: return false to null
+		val before = meta.subtitles.map { it.index }.toSet()
+		runCatching { api.uploadSubtitle(currentSession, meta.itemId, language.iso3, format, text, hearingImpaired) }.getOrElse { return false to null }
+		// The server adds it to the video's subtitles in a moment: play that copy.
+		repeat(8) {
+			kotlinx.coroutines.delay(1_200L)
+			val fresh = runCatching { api.item(currentSession, meta.itemId, meta.mediaSourceId) }.getOrNull() ?: return@repeat
+			val added = fresh.subtitles.firstOrNull { it.isExternal && it.index !in before } ?: return@repeat
+			val sourceId = fresh.mediaSourceId ?: meta.mediaSourceId ?: return@repeat
+			val url = api.subtitleUrl(currentSession.baseUrl, meta.itemId, sourceId, added) ?: return@repeat
+			metadata = fresh
+			return true to ExternalSubtitle(Uri.parse(url), added.title.ifBlank { "${language.english} · saved" }, added.language ?: language.iso3, enabled = true)
+		}
+		return true to null
 	}
 
 	/** The server's own subtitle plugins: the server saves the file next to the video, then we play it from there. */

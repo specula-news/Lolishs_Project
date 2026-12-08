@@ -40,7 +40,27 @@ object LiveTv {
 		val headers: Map<String, String> = emptyMap(),
 		val epgId: String? = null,
 		val jellyfinId: String? = null,
+		/** The playlist it comes from (null for Jellyfin channels). */
+		val playlistId: String? = null,
 	)
+
+	/**
+	 * A channel list. [shared]: everyone on this TV sees it (the default); otherwise only the user
+	 * who added it. [epg] empty = the guide the playlist names itself.
+	 */
+	data class Playlist(val id: String, val name: String, val m3u: String, val epg: String?, val shared: Boolean) {
+		fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("m3u", m3u).put("epg", epg ?: "").put("shared", shared)
+
+		companion object {
+			fun fromJson(o: JSONObject) = Playlist(
+				id = o.optString("id"),
+				name = o.optString("name").ifBlank { "Playlist" },
+				m3u = o.optString("m3u"),
+				epg = o.optString("epg").ifBlank { null },
+				shared = o.optBoolean("shared", true),
+			)
+		}
+	}
 
 	data class Program(val start: Long, val end: Long, val title: String, val description: String?, val subtitle: String?)
 
@@ -51,12 +71,15 @@ object LiveTv {
 		private set
 	@Volatile var jellyfin: List<Channel> = emptyList()
 		private set
-	/** The guide link named inside the playlist (url-tvg), if any. */
-	@Volatile var epgFromPlaylist: String? = null
+	/** The guide link each playlist names itself (url-tvg), by playlist id. */
+	@Volatile var epgInPlaylists: Map<String, String> = emptyMap()
 		private set
 	@Volatile private var guide: Map<String, List<Program>> = emptyMap()
 	private val jellyfinGuide = ConcurrentHashMap<String, List<Program>>()
 	@Volatile private var loaded = false
+	/** The playlists whose channels are loaded now (they change with the user). */
+	@Volatile private var loadedIds: Set<String> = emptySet()
+	private const val MAIN = "main"
 	@Volatile var refreshing = false
 		private set
 	/** Last error of an update, shown in Settings. */
@@ -72,6 +95,9 @@ object LiveTv {
 	fun addListener(listener: () -> Unit) = listeners.add(listener)
 	fun removeListener(listener: () -> Unit) = listeners.remove(listener)
 	private fun changed() = main.post { listeners.forEach { it() } }
+
+	/** Tells the open pages to show the lists again (e.g. a playlist was renamed). */
+	fun reload() = changed()
 
 	/** The channels to show, per Settings › Live TV › Channels from (duplicates of playlist channels are left out). */
 	fun channels(prefs: Prefs): List<Channel> = when (prefs.liveSource) {
@@ -107,10 +133,66 @@ object LiveTv {
 		if (programs.isNotEmpty()) jellyfinGuide[key] = programs
 	}
 
+	// Playlists ----------------------------------------------------------------------------------
+
+	/** The playlists the signed-in user sees: everyone's on this TV, then their own. */
+	fun playlists(prefs: Prefs): List<Playlist> {
+		migrate(prefs)
+		return readList(prefs.livePlaylistsShared).map { it.copy(shared = true) } + readList(prefs.livePlaylistsMine).map { it.copy(shared = false) }
+	}
+
+	/** Adds or replaces [playlist] (by id) in the shared or the personal list. */
+	fun savePlaylist(prefs: Prefs, playlist: Playlist) {
+		val shared = readList(prefs.livePlaylistsShared).filter { it.id != playlist.id }
+		val mine = readList(prefs.livePlaylistsMine).filter { it.id != playlist.id }
+		if (playlist.shared) {
+			prefs.livePlaylistsShared = writeList(upsert(readList(prefs.livePlaylistsShared), playlist))
+			prefs.livePlaylistsMine = writeList(mine)
+		} else {
+			prefs.livePlaylistsMine = writeList(upsert(readList(prefs.livePlaylistsMine), playlist))
+			prefs.livePlaylistsShared = writeList(shared)
+		}
+	}
+
+	fun removePlaylist(context: Context, prefs: Prefs, id: String) {
+		prefs.livePlaylistsShared = writeList(readList(prefs.livePlaylistsShared).filter { it.id != id })
+		prefs.livePlaylistsMine = writeList(readList(prefs.livePlaylistsMine).filter { it.id != id })
+		File(dir(context), "playlist-$id.m3u").delete()
+		playlist = playlist.filter { it.playlistId != id }
+		epgInPlaylists = epgInPlaylists - id
+		loadedIds = loadedIds - id
+		changed()
+	}
+
+	fun newPlaylistId(): String = "p" + java.lang.Long.toString(System.currentTimeMillis(), 36)
+
+	private fun upsert(list: List<Playlist>, playlist: Playlist): List<Playlist> {
+		val index = list.indexOfFirst { it.id == playlist.id }
+		return if (index >= 0) list.toMutableList().also { it[index] = playlist } else list + playlist
+	}
+
+	private fun readList(json: String?): List<Playlist> = runCatching {
+		val array = JSONArray(json ?: return emptyList())
+		(0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(Playlist::fromJson) }.filter { it.m3u.isNotBlank() }
+	}.getOrDefault(emptyList())
+
+	private fun writeList(list: List<Playlist>): String? =
+		if (list.isEmpty()) null else JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
+
+	/** The single playlist from before becomes the first shared playlist ("main"), keeping its channels' favourites. */
+	private fun migrate(prefs: Prefs) {
+		val old = prefs.liveM3u ?: return
+		if (prefs.livePlaylistsShared == null) {
+			prefs.livePlaylistsShared = writeList(listOf(Playlist(MAIN, "My channels", old, prefs.liveEpg, shared = true)))
+		}
+		prefs.liveM3u = null
+		prefs.liveEpg = null
+	}
+
 	/** Time for the next automatic update (Settings › Live TV › Update the guide; every day by default). */
 	fun due(prefs: Prefs): Boolean {
 		val hours = prefs.liveGuideHours
-		if (hours <= 0 || prefs.liveM3u.isNullOrBlank()) return false
+		if (hours <= 0 || playlists(prefs).isEmpty()) return false
 		return System.currentTimeMillis() - prefs.liveUpdated >= hours * 3_600_000L
 	}
 
@@ -118,74 +200,99 @@ object LiveTv {
 
 	private fun dir(context: Context) = File(context.filesDir, "livetv").apply { mkdirs() }
 
-	/** Reads what was saved last time (quick); off the main thread. */
-	suspend fun loadSaved(context: Context) = withContext(Dispatchers.IO) {
-		if (loaded) return@withContext
-		loaded = true
-		File(dir(context), "playlist.m3u").takeIf { it.exists() }?.let { file ->
-			runCatching {
-				val parsed = parseM3u(file.readText())
-				playlist = parsed.first
-				epgFromPlaylist = parsed.second
+	/** Reads what was saved last time (quick) for the user's playlists; off the main thread. */
+	suspend fun loadSaved(context: Context, prefs: Prefs) = withContext(Dispatchers.IO) {
+		val lists = playlists(prefs)
+		val ids = lists.map { it.id }.toSet()
+		if (loaded && ids == loadedIds) return@withContext
+		// The copy saved before several playlists were possible.
+		File(dir(context), "playlist.m3u").takeIf { it.exists() }?.let { old ->
+			val target = File(dir(context), "playlist-$MAIN.m3u")
+			if (!target.exists()) old.renameTo(target) else old.delete()
+		}
+		val channels = ArrayList<Channel>()
+		val epgs = HashMap<String, String>()
+		lists.forEach { list ->
+			File(dir(context), "playlist-${list.id}.m3u").takeIf { it.exists() }?.let { file ->
+				runCatching {
+					val (found, epg) = parseM3u(file.readText(), list)
+					channels += found
+					epg?.let { epgs[list.id] = it }
+				}
 			}
 		}
-		File(dir(context), "guide.json").takeIf { it.exists() }?.let { file ->
-			runCatching { guide = readGuide(file.readText()) }
+		playlist = channels
+		epgInPlaylists = epgs
+		loadedIds = ids
+		if (!loaded) {
+			File(dir(context), "guide.json").takeIf { it.exists() }?.let { file ->
+				runCatching { guide = readGuide(file.readText()) }
+			}
 		}
-		changed()
-	}
-
-	/** Forgets the playlist and the guide (Settings › Live TV › Remove). */
-	fun clear(context: Context) {
-		File(dir(context), "playlist.m3u").delete()
-		File(dir(context), "guide.json").delete()
-		playlist = emptyList()
-		guide = emptyMap()
-		epgFromPlaylist = null
-		lastError = null
+		loaded = true
 		changed()
 	}
 
 	/**
-	 * Downloads the playlist and the guide again and keeps them. Returns a short summary, or throws
-	 * when the playlist can't be read. A guide that fails only leaves a note ([lastError]).
+	 * Downloads every playlist the user sees and their guides again, and keeps them. Returns a short
+	 * summary. A playlist that can't be read keeps its last copy; a guide that fails leaves a note ([lastError]).
 	 */
 	suspend fun refresh(context: Context, prefs: Prefs): String = withContext(Dispatchers.IO) {
-		val m3uUrl = prefs.liveM3u?.takeIf { it.isNotBlank() } ?: throw IOException("Add a playlist link first")
+		val lists = playlists(prefs)
+		if (lists.isEmpty()) throw IOException("Add a playlist first")
 		if (refreshing) throw IOException("Already updating")
 		refreshing = true
 		changed()
 		try {
-			val text = download(m3uUrl).use { stream -> unzipIfNeeded(stream).bufferedReader().readText() }
-			val (channels, epgInPlaylist) = parseM3u(text)
-			if (channels.isEmpty()) throw IOException("The playlist has no channels (is it an M3U link?)")
-			File(dir(context), "playlist.m3u").writeText(text)
+			val problems = mutableListOf<String>()
+			val channels = ArrayList<Channel>()
+			val epgs = HashMap<String, String>()
+			val perList = LinkedHashMap<Playlist, List<Channel>>()
+			for (list in lists) {
+				val file = File(dir(context), "playlist-${list.id}.m3u")
+				val text = runCatching { download(list.m3u).use { stream -> unzipIfNeeded(stream).bufferedReader().readText() } }
+					.onFailure { problems += "${list.name}: ${it.message ?: it.javaClass.simpleName}" }
+					.getOrNull()
+				val (found, epg) = parseM3u(text ?: file.takeIf { it.exists() }?.readText().orEmpty(), list)
+				if (text != null) {
+					if (found.isEmpty()) problems += "${list.name}: no channels (is it an M3U link?)" else file.writeText(text)
+				}
+				channels += found
+				perList[list] = found
+				epg?.let { epgs[list.id] = it }
+			}
+			if (channels.isEmpty()) throw IOException(problems.joinToString("; ").ifBlank { "No channels in the playlists" })
 			playlist = channels
-			epgFromPlaylist = epgInPlaylist
+			epgInPlaylists = epgs
+			loadedIds = lists.map { it.id }.toSet()
 			changed()
 
-			lastError = null
-			val epgLinks = (prefs.liveEpg?.takeIf { it.isNotBlank() } ?: epgInPlaylist).orEmpty()
-				.split(',', ' ', '\n').map { it.trim() }.filter { it.startsWith("http", ignoreCase = true) }
-			if (epgLinks.isNotEmpty()) {
-				val merged = HashMap<String, MutableList<Program>>()
-				var failures = 0
-				for (link in epgLinks) {
-					runCatching { readGuideFrom(context, link, channels) }
-						.onSuccess { part -> part.forEach { (key, list) -> merged.getOrPut(key) { mutableListOf() }.addAll(list) } }
-						.onFailure { failures++; lastError = "Guide: ${it.message ?: it.javaClass.simpleName}" }
-				}
-				if (merged.isNotEmpty() || failures == 0) {
-					val sorted = merged.mapValues { (_, list) -> list.distinctBy { it.start }.sortedBy { it.start } }
-					guide = sorted
-					File(dir(context), "guide.json").writeText(writeGuide(sorted))
+			// The guides: each playlist's own link, or the one it names itself.
+			val merged = HashMap<String, MutableList<Program>>()
+			var guideLinks = 0
+			var guideFailures = 0
+			perList.forEach { (list, listChannels) ->
+				val links = (list.epg?.takeIf { it.isNotBlank() } ?: epgs[list.id]).orEmpty()
+					.split(',', ' ', '\n').map { it.trim() }.filter { it.startsWith("http", ignoreCase = true) }
+				for (link in links) {
+					guideLinks++
+					runCatching { readGuideFrom(context, link, listChannels) }
+						.onSuccess { part -> part.forEach { (key, programs) -> merged.getOrPut(key) { mutableListOf() }.addAll(programs) } }
+						.onFailure { guideFailures++; problems += "${list.name} guide: ${it.message ?: it.javaClass.simpleName}" }
 				}
 			}
+			if (merged.isNotEmpty() || (guideLinks > 0 && guideFailures == 0)) {
+				val sorted = merged.mapValues { (_, programs) -> programs.distinctBy { it.start }.sortedBy { it.start } }
+				guide = sorted
+				File(dir(context), "guide.json").writeText(writeGuide(sorted))
+			}
+			lastError = problems.joinToString("; ").ifBlank { null }
 			prefs.liveUpdated = System.currentTimeMillis()
 			changed()
 			buildString {
 				append("${channels.size} channels")
-				append(if (epgLinks.isEmpty()) " · no guide link" else " · guide for ${guide.size}")
+				if (lists.size > 1) append(" in ${lists.size} playlists")
+				append(if (guideLinks == 0) " · no guide link" else " · guide for ${guide.size}")
 				lastError?.let { append(" · ").append(it) }
 			}
 		} finally {
@@ -234,7 +341,9 @@ object LiveTv {
 	// Playlist (M3U) ------------------------------------------------------------------------------
 
 	/** Channels and the guide link named in the header (url-tvg / x-tvg-url). */
-	fun parseM3u(text: String): Pair<List<Channel>, String?> {
+	fun parseM3u(text: String, list: Playlist? = null): Pair<List<Channel>, String?> {
+		// The first playlist keeps the keys it had before (favourites, last channel); others get their own.
+		val prefix = if (list == null || list.id == MAIN) "m3u:" else "m3u:${list.id}:"
 		var epg: String? = null
 		val out = ArrayList<Channel>()
 		val seen = HashMap<String, Int>()
@@ -267,7 +376,7 @@ object LiveTv {
 					val name = extinf?.let { nameOf(it) }?.takeIf { it.isNotBlank() }
 						?: line.substringAfterLast('/').substringBefore('?').ifBlank { "Channel ${out.size + 1}" }
 					val tvgId = extinf?.let { attr(it, "tvg-id") }?.takeIf { it.isNotBlank() }
-					val base = "m3u:" + (tvgId ?: name).lowercase(Locale.ROOT)
+					val base = prefix + (tvgId ?: name).lowercase(Locale.ROOT)
 					val count = (seen[base] ?: 0) + 1
 					seen[base] = count
 					out += Channel(
@@ -280,6 +389,7 @@ object LiveTv {
 						url = line,
 						headers = headers.toMap(),
 						epgId = tvgId ?: extinf?.let { attr(it, "tvg-name") }?.takeIf { it.isNotBlank() },
+						playlistId = list?.id,
 					)
 					info = null
 				}

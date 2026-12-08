@@ -131,7 +131,7 @@ jobs:
             gh release create "$TAG" out/*.apk \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
-              --title "Lolish's Project 3.0.${GITHUB_RUN_NUMBER}" \
+              --title "Lolflix 3.0.${GITHUB_RUN_NUMBER}" \
               --notes "${NOTES:-Build ${GITHUB_RUN_NUMBER}}"
           fi
           # Keep the 5 newest releases so the repo doesn't fill up with old APKs.

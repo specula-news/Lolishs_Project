@@ -141,8 +141,8 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 		AlertDialog.Builder(activity)
 			.setTitle("Allow updates")
 			.setMessage(
-				"Android needs your OK before Lolish's Project can install updates and apps.\n\n" +
-					"On the next screen turn on \"Allow from this source\" (or \"Unknown sources\") for Lolish's Project, then press Back. " +
+				"Android needs your OK before Lolflix can install updates and apps.\n\n" +
+					"On the next screen turn on \"Allow from this source\" (or \"Unknown sources\") for Lolflix, then press Back. " +
 					"It continues automatically."
 			)
 			.setPositiveButton("Open settings") { _, _ -> openInstallPermission(release) }
@@ -159,12 +159,12 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 		} catch (_: ActivityNotFoundException) {
 			try {
 				activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
-				toast("Open \"Unknown sources\" and allow Lolish's Project")
+				toast("Open \"Unknown sources\" and allow Lolflix")
 			} catch (_: ActivityNotFoundException) {
 				waitingForPermission = null
 				AlertDialog.Builder(activity)
 					.setTitle("Allow updates")
-					.setMessage("Open the TV's Settings → Device Preferences → Security & restrictions → Unknown sources, turn on Lolish's Project, then choose Update again.")
+					.setMessage("Open the TV's Settings → Device Preferences → Security & restrictions → Unknown sources, turn on Lolflix, then choose Update again.")
 					.setPositiveButton("OK", null)
 					.show()
 			}
@@ -192,7 +192,7 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 		}
 		var downloadJob: Job? = null
 		val dialog = AlertDialog.Builder(activity)
-			.setTitle(if (own) "Updating Lolish's Project" else "Installing ${release.appName} ${release.version}")
+			.setTitle(if (own) "Updating Lolflix" else "Installing ${release.appName} ${release.version}")
 			.setView(box)
 			.setNegativeButton("Cancel") { _, _ -> downloadJob?.cancel() }
 			.setCancelable(false)

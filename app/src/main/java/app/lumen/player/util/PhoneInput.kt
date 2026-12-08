@@ -133,7 +133,7 @@ class PhoneInput(
 		button{width:100%;padding:15px;font-size:18px;font-weight:700;border:0;border-radius:14px;background:linear-gradient(90deg,#a6803a,#d4b05e,#f4dc99);color:#111}
 		.ok{font-size:20px;color:#9fd88a}.err{color:#ff8a7a;margin:0 0 10px}
 		label{display:block;margin-top:16px;font-size:14px;color:#d4b05e} label+input{margin-top:6px}
-		</style></head><body><main><h1>${escape(heading)}</h1><small>Lolish's Project · Android TV</small>$body</main></body></html>
+		</style></head><body><main><h1>${escape(heading)}</h1><small>Lolflix · Android TV</small>$body</main></body></html>
 	""".trimIndent()
 
 	private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

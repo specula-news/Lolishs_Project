@@ -12,7 +12,7 @@ class LolishApp : Application() {
 		Thread.setDefaultUncaughtExceptionHandler { thread, error ->
 			runCatching {
 				val text = buildString {
-					append("Lolish's Project ${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})\n")
+					append("Lolflix ${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})\n")
 					append("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
 					append("Thread: ${thread.name}\n\n")
 					append(error.stackTraceToString())

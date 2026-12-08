@@ -108,7 +108,7 @@ class JellyfinApi(private val prefs: Prefs) {
 	fun authorizationHeader(token: String?, deviceId: String? = null): String {
 		val device = ascii(Build.MODEL ?: "Android TV").ifBlank { "Android TV" }
 		val parts = mutableListOf(
-			"Client=\"Lolish's Project\"",
+			"Client=\"Lolflix\"",
 			"Device=\"$device\"",
 			"DeviceId=\"${ascii(deviceId ?: prefs.deviceIdFor(token))}\"",
 			"Version=\"${BuildConfig.VERSION_NAME}\"",
@@ -359,6 +359,20 @@ class JellyfinApi(private val prefs: Prefs) {
 		request("POST", url(session, "/Items/$itemId/RemoteSearch/Subtitles/${enc(subtitleId)}", emptyMap()), session.token, "")
 	}
 
+	/**
+	 * Gives the server a downloaded subtitle; it saves it next to the video (in the media folder when
+	 * the library saves subtitles with the media). Needs an account that may manage subtitles.
+	 */
+	suspend fun uploadSubtitle(session: Session, itemId: String, language: String, format: String, text: String, hearingImpaired: Boolean) {
+		val body = JSONObject()
+			.put("Language", language)
+			.put("Format", format)
+			.put("IsForced", false)
+			.put("IsHearingImpaired", hearingImpaired)
+			.put("Data", android.util.Base64.encodeToString(text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
+		request("POST", url(session, "/Videos/$itemId/Subtitles", emptyMap()), session.token, body.toString())
+	}
+
 	// Images ---------------------------------------------------------------------------------------
 
 	fun imageUrl(session: Session, itemId: String?, type: String, tag: String?, maxWidth: Int, index: Int? = null): String? {
@@ -539,7 +553,7 @@ class JellyfinApi(private val prefs: Prefs) {
 		audioStreamIndex: Int? = null,
 	): TranscodeInfo {
 		val profile = JSONObject()
-			.put("Name", "Lolish's Project")
+			.put("Name", "Lolflix")
 			.put("MaxStreamingBitrate", maxBitrate)
 			.put("MaxStaticBitrate", maxBitrate)
 			.put("DirectPlayProfiles", JSONArray())
@@ -642,7 +656,7 @@ class JellyfinApi(private val prefs: Prefs) {
 	 */
 	suspend fun liveStream(session: Session, channelId: String): String {
 		val profile = JSONObject()
-			.put("Name", "Lolish's Project Live TV")
+			.put("Name", "Lolflix Live TV")
 			.put("MaxStreamingBitrate", 60_000_000)
 			.put("DirectPlayProfiles", JSONArray())
 			.put("CodecProfiles", JSONArray())
@@ -689,7 +703,7 @@ class JellyfinApi(private val prefs: Prefs) {
 			request("POST", url(session, "/LiveTv/TunerHosts", emptyMap()), session.token, JSONObject()
 				.put("Type", "m3u")
 				.put("Url", m3u)
-				.put("FriendlyName", "Lolish's Project")
+				.put("FriendlyName", "Lolflix")
 				.put("ImportFavoritesOnly", false)
 				.put("AllowHWTranscoding", true)
 				.put("EnableStreamLooping", false)

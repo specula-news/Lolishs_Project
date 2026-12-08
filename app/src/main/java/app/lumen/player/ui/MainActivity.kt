@@ -201,7 +201,7 @@ class MainActivity : BaseActivity() {
 						(page?.view as? ScrollView)?.smoothScrollTo(0, 0)
 						selectedNav?.view?.requestFocus()
 					}
-					else -> Dialogs.confirm(this@MainActivity, "Exit Lolish's Project?", "You can open it again from the home screen.", "Exit") { finish() }
+					else -> Dialogs.confirm(this@MainActivity, "Exit Lolflix?", "You can open it again from the home screen.", "Exit") { finish() }
 				}
 			}
 		})
@@ -1325,7 +1325,7 @@ class MainActivity : BaseActivity() {
 		if (!live.due(prefs) || live.refreshing) return
 		lifecycleScope.launch {
 			runCatching {
-				live.loadSaved(this@MainActivity)
+				live.loadSaved(this@MainActivity, prefs)
 				live.refresh(this@MainActivity, prefs)
 			}
 		}

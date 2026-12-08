@@ -163,6 +163,16 @@ class Prefs(context: Context) {
 		get() = str("live_epg")
 		set(value) = putStr("live_epg", value?.trim()?.takeIf { it.isNotEmpty() })
 
+	/** Live TV playlists for everyone on this TV (JSON list; see LiveTv.Playlist). */
+	var livePlaylistsShared: String?
+		get() = str("live_playlists")
+		set(value) = putStr("live_playlists", value)
+
+	/** The signed-in user's own playlists (only they see them). */
+	var livePlaylistsMine: String?
+		get() = str(profileKey("live_playlists"))
+		set(value) = putStr(profileKey("live_playlists"), value)
+
 	/** Hours between guide updates: 24 (every day, the default), 12, 6, 168 (a week) or 0 (only by hand). */
 	var liveGuideHours: Int
 		get() = int("live_guide_hours", 24)

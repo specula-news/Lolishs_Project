@@ -164,7 +164,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			setPadding(Ui.dp(host, 12), 0, 0, 0)
 		})
 		nav.addView(TextView(host).apply {
-			text = "Lolish's Project ${BuildConfig.VERSION_NAME}"
+			text = "Lolflix ${BuildConfig.VERSION_NAME}"
 			setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
 			setTextColor(Ui.color(host, R.attr.lumenText3))
 			setPadding(Ui.dp(host, 12), Ui.dp(host, 2), 0, Ui.dp(host, 6))
@@ -479,27 +479,35 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 	private fun buildLiveTv(b: PanelBuilder) {
 		val live = app.lumen.player.livetv.LiveTv
 		val again = { showSection(Section.LIVETV, focusList = false) }
-		b.header("Channels")
-		b.action("Add channels from your phone", "Scan a QR code and paste the playlist and guide links on the phone — the easy way") {
+		val lists = live.playlists(prefs)
+		val me = prefs.userName ?: "me"
+		b.header("Playlists")
+		lists.forEach { list ->
+			val count = live.playlist.count { it.playlistId == list.id }
+			val guide = when {
+				!list.epg.isNullOrBlank() -> "guide: ${shortLink(list.epg)}"
+				live.epgInPlaylists[list.id] != null -> "guide from the playlist"
+				else -> "no guide"
+			}
+			b.action(list.name, listOf(
+				if (count > 0) "$count channels" else shortLink(list.m3u),
+				if (list.shared) "everyone on this TV" else "only $me",
+				guide,
+			).joinToString("  ·  "), "Edit") {
+				app.lumen.player.ui.LiveTvSetup.edit(host, list) { again() }
+			}
+		}
+		b.action("Add a playlist from your phone", "Scan a QR code and paste the playlist and guide links on the phone — the easy way") {
 			app.lumen.player.ui.LiveTvSetup.fromPhone(host) { again() }
 		}
-		b.action("Playlist (M3U)", prefs.liveM3u?.let { shortLink(it) + "  ·  ${live.playlist.size} channels" } ?: "The link to your channel list",
-			if (prefs.liveM3u.isNullOrBlank()) "Add" else "Change") {
-			app.lumen.player.ui.LiveTvSetup.editPlaylist(host) { again() }
+		b.action("Add a playlist with the remote", "Type the links") {
+			app.lumen.player.ui.LiveTvSetup.typeWithRemote(host) { again() }
 		}
-		val guideDetail = when {
-			!prefs.liveEpg.isNullOrBlank() -> shortLink(prefs.liveEpg!!)
-			live.epgFromPlaylist != null -> "From the playlist: ${shortLink(live.epgFromPlaylist!!)}"
-			else -> "Empty = the guide named in the playlist"
-		}
-		b.action("TV guide (EPG / XMLTV)", guideDetail, if (!prefs.liveEpg.isNullOrBlank()) "Change" else if (live.epgFromPlaylist != null) "Auto" else "Add") {
-			app.lumen.player.ui.LiveTvSetup.editGuide(host) { again() }
-		}
-		b.stepper("Channels from", "Your playlist, Jellyfin's Live TV, or both (the same channel only once)", value = { LIVE_SOURCES[prefs.liveSource.coerceIn(0, 2)] }) { d, _ ->
+		b.stepper("Channels from", "Your playlists, Jellyfin's Live TV, or both (the same channel only once)", value = { LIVE_SOURCES[prefs.liveSource.coerceIn(0, 2)] }) { d, _ ->
 			prefs.liveSource = (prefs.liveSource + d + 3) % 3
 		}
 		b.header("Guide updates")
-		b.stepper("Update the guide", "The playlist and the guide are downloaded again by themselves while the app is on", value = {
+		b.stepper("Update the guide", "The playlists and guides are downloaded again by themselves while the app is on", value = {
 			GUIDE_EVERY.firstOrNull { it.first == prefs.liveGuideHours }?.second ?: "Every day"
 		}) { d, _ ->
 			val index = GUIDE_EVERY.indexOfFirst { it.first == prefs.liveGuideHours }.takeIf { it >= 0 } ?: 0
@@ -515,40 +523,17 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				(live.lastError?.let { "  ·  $it" } ?: "")
 		}
 		b.action("Update now", last) {
-			if (prefs.liveM3u.isNullOrBlank()) host.toast("Add a playlist first") else app.lumen.player.ui.LiveTvSetup.update(host) { again() }
+			if (lists.isEmpty()) host.toast("Add a playlist first") else app.lumen.player.ui.LiveTvSetup.update(host) { again() }
 		}
 		b.header("Watching")
 		b.stepper("Player for Live TV", "ExoPlayer starts fastest; VLC plays almost any stream", value = { if (prefs.livePlayer == 1) "VLC" else "ExoPlayer" }) { _, _ ->
 			prefs.livePlayer = if (prefs.livePlayer == 1) 0 else 1
 		}
 		b.toggle("Start with the last channel", "Opening Live TV plays the channel you watched last", isOn = { prefs.liveResume }) { prefs.liveResume = it }
-		b.header("Jellyfin server")
-		b.action("Set up Live TV on Jellyfin too", "Adds this playlist and guide to the server with a daily guide update, so other Jellyfin apps get the channels (admin account)") {
-			val m3u = prefs.liveM3u
-			if (m3u.isNullOrBlank()) {
-				host.toast("Add a playlist first")
-				return@action
-			}
-			val epg = prefs.liveEpg ?: live.epgFromPlaylist
-			host.lifecycleScope.launch {
-				host.toast("Setting up Live TV on the server…")
-				runCatching { host.api.setupLiveTv(host.session, m3u, epg?.split(',')?.firstOrNull()?.trim()) }
-					.onSuccess { android.app.AlertDialog.Builder(host).setTitle("Jellyfin Live TV").setMessage("$it.\n\nThe server needs a few minutes to read the channels and the guide.").setPositiveButton("OK", null).show() }
-					.onFailure { android.app.AlertDialog.Builder(host).setTitle("Couldn't set it up").setMessage(it.message ?: "Error").setPositiveButton("OK", null).show() }
-			}
-		}
-		if (!prefs.liveM3u.isNullOrBlank()) {
-			b.header("")
-			b.action("Remove the playlist and guide", "Jellyfin's own channels stay") {
-				Dialogs.confirm(host, "Remove the Live TV playlist?", "The playlist link, the guide link and the saved guide are removed from this TV.", "Remove") {
-					prefs.liveM3u = null
-					prefs.liveEpg = null
-					prefs.liveUpdated = 0L
-					live.clear(host)
-					again()
-				}
-			}
-		}
+		b.note(
+			"Playlists for everyone on this TV are there for every user; nobody has to add them again. Each user can add their own too. " +
+				"To share a playlist with every Jellyfin user on all TVs and apps, choose it above and \"Share with every Jellyfin user\" (admin account)."
+		)
 	}
 
 	/** "provider.com/…/list.m3u" for long links (they often carry a password). */
@@ -613,7 +598,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		AppManager.APPS.forEach { managedApp(b, it) }
 		b.header("About")
 		b.note(
-			"Lolish's Project ${BuildConfig.VERSION_NAME} (${host.packageName})\n" +
+			"Lolflix ${BuildConfig.VERSION_NAME} (${host.packageName})\n" +
 				"Also works as the external player for the Jellyfin app: Settings → Playback → Video player → External app."
 		)
 	}
