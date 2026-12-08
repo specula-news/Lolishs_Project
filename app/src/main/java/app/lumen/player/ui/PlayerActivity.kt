@@ -1327,6 +1327,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	private var livePos = 0
 	private var tuneJob: kotlinx.coroutines.Job? = null
 	private val isLive: Boolean get() = liveQueue != null
+	/** The stream of the channel now tuned is known (so "Try VLC" can use it). */
+	private var liveStreamReady = false
 	private var channelBanner: TextView? = null
 	private val hideBanner = Runnable { channelBanner?.animate()?.alpha(0f)?.setDuration(250L)?.start() }
 
@@ -1339,6 +1341,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		titleView.text = entry.title
 		loadingTitle.text = entry.title
 		showChannelBanner()
+		liveStreamReady = false
 		tuneJob?.cancel()
 		tuneJob = lifecycleScope.launch {
 			if (quick) kotlinx.coroutines.delay(400L)
@@ -1369,6 +1372,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				callerPackage = null,
 			)
 			subtitlesForEngine = emptyList()
+			liveStreamReady = true
 			startEngine(if (prefs.livePlayer == 1) EngineKind.VLC else EngineKind.EXO, 0L)
 		}
 	}
@@ -1385,10 +1389,14 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			typeface = Ui.medium(this@PlayerActivity)
 			setPadding(Ui.dp(this@PlayerActivity, 22), Ui.dp(this@PlayerActivity, 14), Ui.dp(this@PlayerActivity, 24), Ui.dp(this@PlayerActivity, 14))
 			elevation = Ui.dp(this@PlayerActivity, 12).toFloat()
-			findViewById<FrameLayout>(R.id.root).addView(this, FrameLayout.LayoutParams(
+		}.also { created ->
+			// The player's own screen (not the new text view) gets the banner, bottom left.
+			val screen = this@PlayerActivity.findViewById<ViewGroup>(R.id.root) ?: window.decorView as ViewGroup
+			screen.addView(created, FrameLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.START,
 			).apply { setMargins(Ui.dp(this@PlayerActivity, 48), 0, Ui.dp(this@PlayerActivity, 48), Ui.dp(this@PlayerActivity, 44)) })
-		}.also { channelBanner = it }
+			channelBanner = created
+		}
 		val clock = DateFormat.getTimeFormat(this)
 		val now = app.lumen.player.livetv.LiveTv.now(entry.key)
 		val next = app.lumen.player.livetv.LiveTv.next(entry.key)
@@ -2023,6 +2031,16 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		errorMessage.text = message
 		errorActions.removeAllViews()
 		val other = if (engineKind == EngineKind.EXO) EngineKind.VLC else EngineKind.EXO
+		if (isLive) {
+			// Live TV: try the channel again (or with the other player), or go on to the next one.
+			val again = addErrorAction("Try again") { tune(livePos, quick = false) }
+			if (liveStreamReady) addErrorAction(if (other == EngineKind.VLC) "Try VLC" else "Try ExoPlayer") { startEngine(other, 0L) }
+			addErrorAction("Next channel") { tune(livePos + 1, quick = false) }
+			addErrorAction("Close") { finishWithResult(completed = false) }
+			errorCard.visibility = View.VISIBLE
+			again.requestFocus()
+			return
+		}
 		val otherAction = if (isInternal) {
 			val alternative = PlayerMode.suggestions(mode, networkProblem = false, tried = triedModes + mode, canTranscode = true).firstOrNull()
 				?: PlayerMode.EXO_10
