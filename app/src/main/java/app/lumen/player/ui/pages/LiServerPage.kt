@@ -77,8 +77,6 @@ class LiServerPage(host: MainActivity) : Page(host) {
 
 	// State that survives switching tabs (like the website's saved search).
 	private var lastQuery = ""
-	/** Public and private trackers are always searched. */
-	private val privateTrackers = true
 	private val qualityTags = linkedSetOf<String>()
 	private var resultSort = ResultSort.BEST
 	private var results: List<LiResult> = emptyList()
@@ -538,7 +536,7 @@ class LiServerPage(host: MainActivity) : Page(host) {
 			loadJob?.cancel()
 			loadJob = host.lifecycleScope.launch {
 				try {
-					results = li.search(query, privateTrackers)
+					results = li.search(query, "all")
 					info.text = if (results.isEmpty()) "Nothing found for “$query”." else resultSummary()
 					renderResults()
 					list.getChildAt(0)?.requestFocus()
@@ -653,6 +651,7 @@ class LiServerPage(host: MainActivity) : Page(host) {
 						try {
 							val folder = li.add(name, magnet, isPrivate, plan)
 							host.toast("Added — saving to ${folder.replace('\\', '/').trimEnd('/').substringAfterLast('/')}")
+							plan.showDir?.let { askFollow(it, plan.showName ?: name, plan.newShow) }
 							// Straight to Downloads, with the new file focused as soon as it shows up.
 							pendingFocus = name
 							pendingSince = System.currentTimeMillis()
@@ -669,6 +668,32 @@ class LiServerPage(host: MainActivity) : Page(host) {
 				.setNegativeButton("Cancel", null)
 				.show()
 				.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+		}
+	}
+
+	/** A show was just downloaded: get every episode and/or download new ones by themselves? */
+	private fun askFollow(showDir: String, show: String, newShow: Boolean) {
+		val message = (if (newShow) "“$show” is new in your library.\n\n" else "") +
+			"Should Li'Server get every episode that has aired, and download new episodes by themselves when they come out?"
+		AlertDialog.Builder(host)
+			.setTitle("Get every episode of $show?")
+			.setMessage(message)
+			.setPositiveButton("All episodes + auto") { _, _ -> follow(showDir, grabAll = true, auto = true) }
+			.setNeutralButton("Only new ones") { _, _ -> follow(showDir, grabAll = false, auto = true) }
+			.setNegativeButton("Just this", null)
+			.show()
+			.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+	}
+
+	private fun follow(showDir: String, grabAll: Boolean, auto: Boolean) {
+		host.lifecycleScope.launch {
+			try {
+				host.toast(li.follow(showDir, grabAll, auto))
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Exception) {
+				host.toast(e.message ?: "Li'Server couldn't follow the show")
+			}
 		}
 	}
 

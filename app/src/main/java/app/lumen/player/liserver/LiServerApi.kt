@@ -99,7 +99,16 @@ data class LiDiscover(
 )
 
 /** Where a download will be saved, worked out the same way as the website's download dialog. */
-data class LiPlan(val base: String, val crumbs: List<String>, val notes: List<String>, val usePlan: Boolean)
+data class LiPlan(
+	val base: String,
+	val crumbs: List<String>,
+	val notes: List<String>,
+	val usePlan: Boolean,
+	/** For a TV show: its folder in the Series library and its name (null for films). */
+	val showDir: String? = null,
+	val showName: String? = null,
+	val newShow: Boolean = false,
+)
 
 /**
  * Client for Li'Server's own JSON API (the one its website uses): cookie session + CSRF token,
@@ -139,8 +148,12 @@ class LiServerApi(private val prefs: Prefs) {
 		prefs.liServerCsrf = null
 	}
 
-	suspend fun search(query: String, privateTrackers: Boolean): List<LiResult> {
-		val array = call("GET", "/api/search", mapOf("q" to query, "mode" to if (privateTrackers) "private" else "public")) as? JSONArray
+	/**
+	 * mode "all" = public and private trackers together (Li'Server 2026-12 and newer; older ones search the
+	 * public sources for it). "private" alone found nothing when Prowlarr wasn't set up in Li'Server.
+	 */
+	suspend fun search(query: String, mode: String = "all"): List<LiResult> {
+		val array = call("GET", "/api/search", mapOf("q" to query, "mode" to mode)) as? JSONArray
 			?: return emptyList()
 		return (0 until array.length()).mapNotNull { i ->
 			val o = array.optJSONObject(i) ?: return@mapNotNull null
@@ -249,7 +262,12 @@ class LiServerApi(private val prefs: Prefs) {
 			else if (plan.optBoolean("new_season", false)) notes += "A new “${labels.lastOrNull().orEmpty()}” folder will be created."
 			val already = plan.optJSONArray("already")
 			if (already != null && already.length() > 0) notes += "Something like this is already on the server."
-			return LiPlan(base = "", crumbs = labels, notes = notes, usePlan = true)
+			return LiPlan(
+				base = "", crumbs = labels, notes = notes, usePlan = true,
+				showDir = plan.optString("show_dir").takeIf { it.isNotBlank() && it != "null" },
+				showName = plan.optString("show_name").takeIf { it.isNotBlank() && it != "null" },
+				newShow = plan.optBoolean("new_show", false),
+			)
 		}
 		val suggestions = runCatching { (call("POST", "/api/resolve_path", body = JSONObject().put("name", name)) as? JSONObject)?.optJSONArray("suggestions") }.getOrNull()
 		val best = suggestions?.optJSONObject(0)?.takeIf { it.optDouble("score", 0.0) > 75.0 }
@@ -271,6 +289,27 @@ class LiServerApi(private val prefs: Prefs) {
 		if (save.isBlank()) throw LiServerException(0, null, "Li'Server doesn't know where to save this. Pick a folder on the website once.")
 		call("POST", "/api/add", body = JSONObject().put("magnet", magnet).put("save_path", save).put("is_private", isPrivate).put("is_torrentday", isPrivate))
 		return save
+	}
+
+	/**
+	 * Follow a show on Li'Server: [grabAll] gets every episode that has aired (whole seasons where it can),
+	 * [auto] downloads new episodes by themselves. Li'Server before 2026-12 has no follow: then only Auto is set.
+	 */
+	suspend fun follow(showDir: String, grabAll: Boolean, auto: Boolean): String {
+		return try {
+			call("POST", "/api/shows/follow", body = JSONObject().put("show_dir", showDir).put("grab_all", grabAll).put("auto", auto))
+			when {
+				grabAll && auto -> "Getting every episode; new ones download by themselves"
+				grabAll -> "Getting every episode"
+				else -> "New episodes download by themselves"
+			}
+		} catch (e: LiServerException) {
+			if (e.code != 404 && e.code != 405) throw e
+			if (!auto) throw LiServerException(e.code, null, "Update Li'Server to get every episode from Lolflix")
+			val folder = showDir.replace('\\', '/').trimEnd('/').substringAfterLast('/')
+			call("POST", "/api/shows/mode", body = JSONObject().put("mode", "auto").put("folders", JSONArray().put(folder)))
+			"New episodes download by themselves (update Li'Server to also get the older ones)"
+		}
 	}
 
 	suspend fun libraryPaths(): List<String> {

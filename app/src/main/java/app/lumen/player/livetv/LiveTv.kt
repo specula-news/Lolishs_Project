@@ -166,6 +166,21 @@ object LiveTv {
 
 	fun newPlaylistId(): String = "p" + java.lang.Long.toString(System.currentTimeMillis(), 36)
 
+	/** Free channels every Lolflix starts with, for everyone on the TV (added once; bump DEFAULTS_V for new ones). */
+	private const val DEFAULTS_V = 1
+	private val DEFAULTS = listOf(
+		Playlist("freetv", "Free-TV (free channels worldwide)", "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8", null, shared = true),
+	)
+
+	private fun addDefaults(prefs: Prefs) {
+		if (prefs.liveDefaultsV >= DEFAULTS_V) return
+		var shared = readList(prefs.livePlaylistsShared)
+		val have = (shared + readList(prefs.livePlaylistsMine)).map { it.m3u.trim() }.toSet()
+		for (d in DEFAULTS) if (d.m3u !in have && shared.none { it.id == d.id }) shared = shared + d
+		prefs.livePlaylistsShared = writeList(shared)
+		prefs.liveDefaultsV = DEFAULTS_V
+	}
+
 	private fun upsert(list: List<Playlist>, playlist: Playlist): List<Playlist> {
 		val index = list.indexOfFirst { it.id == playlist.id }
 		return if (index >= 0) list.toMutableList().also { it[index] = playlist } else list + playlist
@@ -181,12 +196,15 @@ object LiveTv {
 
 	/** The single playlist from before becomes the first shared playlist ("main"), keeping its channels' favourites. */
 	private fun migrate(prefs: Prefs) {
-		val old = prefs.liveM3u ?: return
-		if (prefs.livePlaylistsShared == null) {
-			prefs.livePlaylistsShared = writeList(listOf(Playlist(MAIN, "My channels", old, prefs.liveEpg, shared = true)))
+		val old = prefs.liveM3u
+		if (old != null) {
+			if (prefs.livePlaylistsShared == null) {
+				prefs.livePlaylistsShared = writeList(listOf(Playlist(MAIN, "My channels", old, prefs.liveEpg, shared = true)))
+			}
+			prefs.liveM3u = null
+			prefs.liveEpg = null
 		}
-		prefs.liveM3u = null
-		prefs.liveEpg = null
+		addDefaults(prefs) // after the move above: your own channels stay first
 	}
 
 	/** Time for the next automatic update (Settings › Live TV › Update the guide; every day by default). */

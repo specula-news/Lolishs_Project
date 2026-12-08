@@ -168,6 +168,11 @@ class Prefs(context: Context) {
 		get() = str("live_playlists")
 		set(value) = putStr("live_playlists", value)
 
+	/** Which built-in playlists were already added (LiveTv.DEFAULTS_V); one removed by hand stays removed. */
+	var liveDefaultsV: Int
+		get() = int("live_defaults_v", 0)
+		set(value) = putInt("live_defaults_v", value)
+
 	/** The signed-in user's own playlists (only they see them). */
 	var livePlaylistsMine: String?
 		get() = str(profileKey("live_playlists"))
