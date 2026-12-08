@@ -23,6 +23,10 @@ import java.security.SecureRandom
 class PhoneInput(
 	private val title: String,
 	private val hint: String,
+	/** A second field (e.g. the TV guide link); its text arrives after a line break. */
+	private val hint2: String? = null,
+	private val label: String? = null,
+	private val label2: String? = null,
 	private val onText: (String) -> Unit,
 ) {
 	private val main = Handler(Looper.getMainLooper())
@@ -58,7 +62,7 @@ class PhoneInput(
 		val lines = head.split("\r\n")
 		val (method, path) = lines.first().split(" ").let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "") }
 		val length = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-			?.substringAfter(':')?.trim()?.toIntOrNull()?.coerceIn(0, 4096) ?: 0
+			?.substringAfter(':')?.trim()?.toIntOrNull()?.coerceIn(0, 16384) ?: 0
 		val out = client.getOutputStream()
 		if (path.substringBefore('?').trimEnd('/') != "/$secret") {
 			out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
@@ -72,11 +76,14 @@ class PhoneInput(
 				if (n < 0) break
 				read += n
 			}
-			val text = String(body, 0, read, Charsets.UTF_8).split('&')
-				.firstOrNull { it.startsWith("text=") }?.substringAfter('=')
+			val fields = String(body, 0, read, Charsets.UTF_8).split('&')
+			fun field(name: String) = fields.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
 				?.let { URLDecoder.decode(it, "UTF-8") }?.trim().orEmpty()
+			val text = field("text")
+			val second = field("text2")
 			if (text.isNotEmpty()) {
-				main.post { if (!closed) onText(text) }
+				val sent = if (hint2 != null) "$text\n$second" else text
+				main.post { if (!closed) onText(sent) }
 				page("Sent to the TV", "<p class=ok>✓ Sent. Look at your TV.</p>")
 			} else {
 				page(title, form("Type something first."))
@@ -105,7 +112,9 @@ class PhoneInput(
 
 	private fun form(error: String?): String = """
 		<form method=post>
+		${label?.let { "<label>${escape(it)}</label>" } ?: ""}
 		<input name=text autofocus autocomplete=off autocapitalize=off spellcheck=false inputmode=url placeholder="${escape(hint)}">
+		${if (hint2 != null) "${label2?.let { "<label>${escape(it)}</label>" } ?: ""}<input name=text2 autocomplete=off autocapitalize=off spellcheck=false inputmode=url placeholder=\"${escape(hint2)}\">" else ""}
 		${if (error != null) "<p class=err>${escape(error)}</p>" else ""}
 		<button>Send to TV</button>
 		</form>
@@ -123,6 +132,7 @@ class PhoneInput(
 		input:focus{outline:2px solid #d4b05e}
 		button{width:100%;padding:15px;font-size:18px;font-weight:700;border:0;border-radius:14px;background:linear-gradient(90deg,#a6803a,#d4b05e,#f4dc99);color:#111}
 		.ok{font-size:20px;color:#9fd88a}.err{color:#ff8a7a;margin:0 0 10px}
+		label{display:block;margin-top:16px;font-size:14px;color:#d4b05e} label+input{margin-top:6px}
 		</style></head><body><main><h1>${escape(heading)}</h1><small>Lolish's Project · Android TV</small>$body</main></body></html>
 	""".trimIndent()
 

@@ -222,11 +222,15 @@ class MainActivity : BaseActivity() {
 	override fun onResume() {
 		super.onResume()
 		page?.onReturn()
+		// Live TV: the guide is downloaded again when it's due (every day by default), checked every hour.
+		handler.removeCallbacks(liveTvCheck)
+		handler.postDelayed(liveTvCheck, 20_000L)
 		if (::updates.isInitialized) updates.onResume()
 		clock?.let { handler.removeCallbacks(clockTick); clockTick.run() }
 	}
 
 	override fun onPause() {
+		handler.removeCallbacks(liveTvCheck)
 		if (::preview.isInitialized) preview.stop()
 		handler.removeCallbacks(clockTick)
 		super.onPause()
@@ -326,6 +330,7 @@ class MainActivity : BaseActivity() {
 			NavSpec("settings", R.drawable.ic_settings, "Settings", factory = { SettingsPage(this) }),
 			NavSpec("search", R.drawable.ic_search, "Search", factory = { SearchPage(this) }),
 			NavSpec("home", R.drawable.ic_home, "Home", factory = { HomePage(this) }),
+			NavSpec("livetv", R.drawable.ic_cat_tv_retro, "Live TV", subtitle = "Channels and guide", factory = { app.lumen.player.ui.pages.LiveTvPage(this) }),
 			NavSpec("trending", R.drawable.ic_cat_bolt, "Trending", subtitle = "Popular right now", factory = { TrendingPage(this) }),
 		)
 		libraries.forEach { library ->
@@ -1306,6 +1311,25 @@ class MainActivity : BaseActivity() {
 	fun checkForUpdates() = updates.check(manual = true)
 
 	fun showOlderVersions() = updates.olderVersions()
+
+	private val liveTvCheck = object : Runnable {
+		override fun run() {
+			refreshLiveTvIfDue()
+			handler.postDelayed(this, 60 * 60 * 1000L)
+		}
+	}
+
+	/** Downloads the Live TV playlist and guide in the background when it's time (Settings › Live TV). */
+	fun refreshLiveTvIfDue() {
+		val live = app.lumen.player.livetv.LiveTv
+		if (!live.due(prefs) || live.refreshing) return
+		lifecycleScope.launch {
+			runCatching {
+				live.loadSaved(this@MainActivity)
+				live.refresh(this@MainActivity, prefs)
+			}
+		}
+	}
 
 	/** Lolish's Manager: install or update another app of ours. */
 	fun installRelease(release: app.lumen.player.util.Release) = updates.installApp(release)

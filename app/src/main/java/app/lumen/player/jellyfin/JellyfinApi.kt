@@ -583,6 +583,147 @@ class JellyfinApi(private val prefs: Prefs) {
 		return TranscodeInfo(full, playSessionId, normalizeId(source.str("Id")))
 	}
 
+	// Live TV ----------------------------------------------------------------------------------
+
+	/** The server's Live TV channels with what's on now (empty when Live TV isn't set up there). */
+	suspend fun liveChannels(session: Session): Pair<List<app.lumen.player.livetv.LiveTv.Channel>, Map<String, app.lumen.player.livetv.LiveTv.Program>> {
+		val text = get(session, "/LiveTv/Channels", mapOf(
+			"userId" to session.userId,
+			"addCurrentProgram" to "true",
+			"enableImages" to "true",
+			"enableUserData" to "false",
+			"sortBy" to "SortName",
+		))
+		val now = HashMap<String, app.lumen.player.livetv.LiveTv.Program>()
+		val channels = JSONObject(text.ifBlank { "{}" }).optJSONArray("Items").objects().mapNotNull { o ->
+			val id = o.str("Id") ?: return@mapNotNull null
+			val key = "jf:$id"
+			val tag = o.optJSONObject("ImageTags")?.str("Primary")
+			o.optJSONObject("CurrentProgram")?.let { liveProgram(it) }?.let { now[key] = it }
+			app.lumen.player.livetv.LiveTv.Channel(
+				key = key,
+				name = o.str("Name") ?: "Channel",
+				number = o.str("ChannelNumber") ?: o.str("Number"),
+				logo = tag?.let { "${session.baseUrl}/Items/$id/Images/Primary?maxHeight=120&tag=$it" },
+				group = "Jellyfin",
+				url = null,
+				jellyfinId = id,
+			)
+		}
+		return channels to now
+	}
+
+	/** What's on [channelId] in the next 12 hours. */
+	suspend fun livePrograms(session: Session, channelId: String): List<app.lumen.player.livetv.LiveTv.Program> {
+		val now = System.currentTimeMillis()
+		val iso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+		val text = get(session, "/LiveTv/Programs", mapOf(
+			"userId" to session.userId,
+			"channelIds" to channelId,
+			"minEndDate" to iso.format(java.util.Date(now)),
+			"maxStartDate" to iso.format(java.util.Date(now + 12 * 3_600_000L)),
+			"sortBy" to "StartDate",
+			"limit" to "20",
+			"fields" to "Overview",
+			"enableImages" to "false",
+		))
+		return JSONObject(text.ifBlank { "{}" }).optJSONArray("Items").objects().mapNotNull { liveProgram(it) }.sortedBy { it.start }
+	}
+
+	private fun liveProgram(p: JSONObject): app.lumen.player.livetv.LiveTv.Program? {
+		val start = app.lumen.player.util.Formatters.epochMs(p.str("StartDate")) ?: return null
+		val end = app.lumen.player.util.Formatters.epochMs(p.str("EndDate")) ?: return null
+		return app.lumen.player.livetv.LiveTv.Program(start, end, p.str("Name") ?: "—", p.str("Overview"), p.str("EpisodeTitle"))
+	}
+
+	/**
+	 * Opens a Jellyfin channel and returns its stream (HLS). The picture and sound are copied as they
+	 * are when the TV can play them, so the server only repackages the stream.
+	 */
+	suspend fun liveStream(session: Session, channelId: String): String {
+		val profile = JSONObject()
+			.put("Name", "Lolish's Project Live TV")
+			.put("MaxStreamingBitrate", 60_000_000)
+			.put("DirectPlayProfiles", JSONArray())
+			.put("CodecProfiles", JSONArray())
+			.put("ContainerProfiles", JSONArray())
+			.put("TranscodingProfiles", JSONArray().put(
+				JSONObject()
+					.put("Container", "ts")
+					.put("Type", "Video")
+					.put("VideoCodec", "h264,hevc")
+					.put("AudioCodec", "aac,ac3,eac3,mp3,mp2")
+					.put("Protocol", "hls")
+					.put("Context", "Streaming")
+					.put("MaxAudioChannels", "6")
+					.put("MinSegments", 1)
+					.put("BreakOnNonKeyFrames", true)
+			))
+		val body = JSONObject()
+			.put("UserId", session.userId)
+			.put("MaxStreamingBitrate", 60_000_000)
+			.put("EnableDirectPlay", false)
+			.put("EnableDirectStream", false)
+			.put("EnableTranscoding", true)
+			.put("AllowVideoStreamCopy", true)
+			.put("AllowAudioStreamCopy", true)
+			.put("AutoOpenLiveStream", true)
+			.put("DeviceProfile", profile)
+		val json = JSONObject(request("POST", url(session, "/Items/$channelId/PlaybackInfo", mapOf("userId" to session.userId)), session.token, body.toString()))
+		json.str("ErrorCode")?.let { throw ApiException(0, "The server couldn't open the channel ($it)") }
+		val source = json.optJSONArray("MediaSources").objects().firstOrNull() ?: throw ApiException(0, "No stream for this channel")
+		val path = source.str("TranscodingUrl") ?: throw ApiException(0, "The server offered no stream")
+		return if (path.startsWith("http")) path else session.baseUrl + path
+	}
+
+	/**
+	 * Sets up Live TV on the server (needs an admin account): the playlist as an M3U tuner, the guide
+	 * as an XMLTV listing, and the guide refresh every day (and once right now). Returns what was done.
+	 */
+	suspend fun setupLiveTv(session: Session, m3u: String, epg: String?): String {
+		val done = mutableListOf<String>()
+		val config = runCatching { JSONObject(get(session, "/System/Configuration/livetv", emptyMap())) }.getOrElse {
+			throw ApiException((it as? ApiException)?.code ?: 0, "This needs a Jellyfin admin account (${it.message})")
+		}
+		if (config.optJSONArray("TunerHosts").objects().none { it.str("Url").equals(m3u, ignoreCase = true) }) {
+			request("POST", url(session, "/LiveTv/TunerHosts", emptyMap()), session.token, JSONObject()
+				.put("Type", "m3u")
+				.put("Url", m3u)
+				.put("FriendlyName", "Lolish's Project")
+				.put("ImportFavoritesOnly", false)
+				.put("AllowHWTranscoding", true)
+				.put("EnableStreamLooping", false)
+				.put("TunerCount", 0)
+				.toString())
+			done += "playlist added"
+		} else {
+			done += "playlist was already there"
+		}
+		if (!epg.isNullOrBlank()) {
+			if (config.optJSONArray("ListingProviders").objects().none { it.str("Path").equals(epg, ignoreCase = true) }) {
+				request("POST", url(session, "/LiveTv/ListingProviders", mapOf("validateListings" to "false", "validateLogin" to "false")), session.token, JSONObject()
+					.put("Type", "xmltv")
+					.put("Path", epg)
+					.put("EnableAllTuners", true)
+					.toString())
+				done += "guide added"
+			} else {
+				done += "guide was already there"
+			}
+		}
+		// "Refresh Guide": every day, and once now.
+		runCatching {
+			val tasks = org.json.JSONArray(get(session, "/ScheduledTasks", emptyMap()))
+			val task = (0 until tasks.length()).mapNotNull { tasks.optJSONObject(it) }.firstOrNull { it.str("Key") == "RefreshGuide" }
+			val id = task?.str("Id") ?: return@runCatching
+			request("POST", url(session, "/ScheduledTasks/$id/Triggers", emptyMap()), session.token,
+				JSONArray().put(JSONObject().put("Type", "IntervalTrigger").put("IntervalTicks", 24L * 3600L * 10_000_000L)).toString())
+			request("POST", url(session, "/ScheduledTasks/Running/$id", emptyMap()), session.token, "")
+			done += "guide updates every day (updating now)"
+		}
+		return done.joinToString(", ").replaceFirstChar { it.uppercase() }
+	}
+
 	/** Ends a server transcode right away (otherwise it keeps running until the server notices). */
 	suspend fun stopEncoding(session: Session, playSessionId: String) {
 		request("DELETE", url(session, "/Videos/ActiveEncodings", mapOf(

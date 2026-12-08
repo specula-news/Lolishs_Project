@@ -136,6 +136,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		MENU("Menu & icons", R.drawable.ic_tune, "Appearance", "Icon size, the sidebar and the menu items"),
 		PLAYBACK("Playback", R.drawable.ic_play, "Watching", "Player, picture, frame rate and seeking"),
 		SUBTITLES("Subtitles & audio", R.drawable.ic_subtitles, "Watching", "Languages, size and style"),
+		LIVETV("Live TV", R.drawable.ic_cat_tv_retro, "Watching", "Your channels, the TV guide and how often it updates"),
 		LISERVER("Li'Server", R.drawable.ic_download, "More", "The torrent screen and its sign-in"),
 		ABOUT("Updates & about", R.drawable.ic_refresh, "More", "Version, updates, older versions and Lolish's Manager (our other apps)"),
 	}
@@ -246,6 +247,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			Section.MENU -> buildMenu(b)
 			Section.PLAYBACK -> buildPlayback(b)
 			Section.SUBTITLES -> buildSubtitles(b)
+			Section.LIVETV -> buildLiveTv(b)
 			Section.LISERVER -> buildLiServer(b)
 			Section.ABOUT -> buildAbout(b)
 		}
@@ -474,6 +476,88 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 
 	}
 
+	private fun buildLiveTv(b: PanelBuilder) {
+		val live = app.lumen.player.livetv.LiveTv
+		val again = { showSection(Section.LIVETV, focusList = false) }
+		b.header("Channels")
+		b.action("Add channels from your phone", "Scan a QR code and paste the playlist and guide links on the phone — the easy way") {
+			app.lumen.player.ui.LiveTvSetup.fromPhone(host) { again() }
+		}
+		b.action("Playlist (M3U)", prefs.liveM3u?.let { shortLink(it) + "  ·  ${live.playlist.size} channels" } ?: "The link to your channel list",
+			if (prefs.liveM3u.isNullOrBlank()) "Add" else "Change") {
+			app.lumen.player.ui.LiveTvSetup.editPlaylist(host) { again() }
+		}
+		val guideDetail = when {
+			!prefs.liveEpg.isNullOrBlank() -> shortLink(prefs.liveEpg!!)
+			live.epgFromPlaylist != null -> "From the playlist: ${shortLink(live.epgFromPlaylist!!)}"
+			else -> "Empty = the guide named in the playlist"
+		}
+		b.action("TV guide (EPG / XMLTV)", guideDetail, if (!prefs.liveEpg.isNullOrBlank()) "Change" else if (live.epgFromPlaylist != null) "Auto" else "Add") {
+			app.lumen.player.ui.LiveTvSetup.editGuide(host) { again() }
+		}
+		b.stepper("Channels from", "Your playlist, Jellyfin's Live TV, or both (the same channel only once)", value = { LIVE_SOURCES[prefs.liveSource.coerceIn(0, 2)] }) { d, _ ->
+			prefs.liveSource = (prefs.liveSource + d + 3) % 3
+		}
+		b.header("Guide updates")
+		b.stepper("Update the guide", "The playlist and the guide are downloaded again by themselves while the app is on", value = {
+			GUIDE_EVERY.firstOrNull { it.first == prefs.liveGuideHours }?.second ?: "Every day"
+		}) { d, _ ->
+			val index = GUIDE_EVERY.indexOfFirst { it.first == prefs.liveGuideHours }.takeIf { it >= 0 } ?: 0
+			prefs.liveGuideHours = GUIDE_EVERY[(index + d + GUIDE_EVERY.size) % GUIDE_EVERY.size].first
+		}
+		val last = when {
+			live.refreshing -> "Updating right now…"
+			prefs.liveUpdated <= 0 -> "Not downloaded yet"
+			else -> "Last: ${android.text.format.DateFormat.getMediumDateFormat(host).format(java.util.Date(prefs.liveUpdated))} " +
+				android.text.format.DateFormat.getTimeFormat(host).format(java.util.Date(prefs.liveUpdated)) +
+				"  ·  ${live.playlist.size} channels, guide for ${live.guideChannelCount()}" +
+				(live.guideUntil()?.let { "  ·  until " + android.text.format.DateFormat.format("EEE HH:mm", it) } ?: "") +
+				(live.lastError?.let { "  ·  $it" } ?: "")
+		}
+		b.action("Update now", last) {
+			if (prefs.liveM3u.isNullOrBlank()) host.toast("Add a playlist first") else app.lumen.player.ui.LiveTvSetup.update(host) { again() }
+		}
+		b.header("Watching")
+		b.stepper("Player for Live TV", "ExoPlayer starts fastest; VLC plays almost any stream", value = { if (prefs.livePlayer == 1) "VLC" else "ExoPlayer" }) { _, _ ->
+			prefs.livePlayer = if (prefs.livePlayer == 1) 0 else 1
+		}
+		b.toggle("Start with the last channel", "Opening Live TV plays the channel you watched last", isOn = { prefs.liveResume }) { prefs.liveResume = it }
+		b.header("Jellyfin server")
+		b.action("Set up Live TV on Jellyfin too", "Adds this playlist and guide to the server with a daily guide update, so other Jellyfin apps get the channels (admin account)") {
+			val m3u = prefs.liveM3u
+			if (m3u.isNullOrBlank()) {
+				host.toast("Add a playlist first")
+				return@action
+			}
+			val epg = prefs.liveEpg ?: live.epgFromPlaylist
+			host.lifecycleScope.launch {
+				host.toast("Setting up Live TV on the server…")
+				runCatching { host.api.setupLiveTv(host.session, m3u, epg?.split(',')?.firstOrNull()?.trim()) }
+					.onSuccess { android.app.AlertDialog.Builder(host).setTitle("Jellyfin Live TV").setMessage("$it.\n\nThe server needs a few minutes to read the channels and the guide.").setPositiveButton("OK", null).show() }
+					.onFailure { android.app.AlertDialog.Builder(host).setTitle("Couldn't set it up").setMessage(it.message ?: "Error").setPositiveButton("OK", null).show() }
+			}
+		}
+		if (!prefs.liveM3u.isNullOrBlank()) {
+			b.header("")
+			b.action("Remove the playlist and guide", "Jellyfin's own channels stay") {
+				Dialogs.confirm(host, "Remove the Live TV playlist?", "The playlist link, the guide link and the saved guide are removed from this TV.", "Remove") {
+					prefs.liveM3u = null
+					prefs.liveEpg = null
+					prefs.liveUpdated = 0L
+					live.clear(host)
+					again()
+				}
+			}
+		}
+	}
+
+	/** "provider.com/…/list.m3u" for long links (they often carry a password). */
+	private fun shortLink(link: String): String {
+		val uri = runCatching { android.net.Uri.parse(link) }.getOrNull() ?: return link.take(40)
+		val name = uri.lastPathSegment?.takeIf { it.isNotBlank() }
+		return listOfNotNull(uri.host, name).joinToString("/…/")
+	}
+
 	private fun buildLiServer(b: PanelBuilder) {
 		b.header("Screen")
 		b.stepper("Open Li'Server as", "TV screen works with the remote; the website has every feature", value = { if (prefs.liServerUseWebsite) "Website" else "TV screen" }) { _, _ ->
@@ -631,6 +715,9 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		val SIZES5 = listOf("Small", "Medium", "Large", "Extra large", "Huge")
 		val ZOOMS = listOf("A little", "Big", "Bigger")
 		val PREVIEW_DELAYS = listOf(2, 3, 5, 8, 10, 15, 20, 30)
+		val LIVE_SOURCES = listOf("Playlist and Jellyfin", "Only my playlist", "Only Jellyfin")
+		/** Hours between guide updates (0 = only with Update now). */
+		val GUIDE_EVERY = listOf(24 to "Every day", 12 to "Every 12 hours", 6 to "Every 6 hours", 168 to "Once a week", 0 to "Only by hand")
 		val PLAY_AFTER = listOf(10, 15, 20, 30, 45, 60, 90)
 		val INFO_PLACES = listOf("Auto (above or below)", "Above", "Below", "Left", "Right", "Off")
 		val RAILS = listOf("Left", "Right", "Off")

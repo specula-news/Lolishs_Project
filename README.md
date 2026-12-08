@@ -119,6 +119,13 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 - **Libraries:** poster grids with sort (newest added first by default, newest release, name and more) and filters. The choice is remembered for each library.
 - **Search, Favorites and Upcoming** have their own pages. Search can send the same words to Li'Server when something isn't on the server.
 - **Hold OK on any movie, show or episode** for a quick menu: Play / Resume, Play from the start, Show details, Add to favorites, Mark as watched, Track the show, and *Search on Li'Server* for episodes that aren't on the server yet.
+- **Live TV:** your own channel list (M3U playlist) with its TV guide (EPG / XMLTV, also .gz), and Jellyfin's Live TV channels, on one page:
+  - groups on the left (All, ★ Favourites, the playlist's groups, Jellyfin), the channels with what's on now and a progress bar, and the focused channel's now / next on the right
+  - OK watches; in the player ▲ ▼ (or CH+ / CH−) change channel, and a banner shows what's on now and next
+  - hold OK on a channel to add it to your favourites or see today's guide
+  - **easy set-up:** scan a QR code and paste the playlist and guide links on your phone (or type them with the remote). Many playlists name their guide themselves
+  - the playlist and the guide are downloaded again **every day** by themselves (Settings › Live TV: every 6 / 12 hours, a week or only by hand)
+  - **Settings › Live TV › Set up Live TV on Jellyfin too** adds the same playlist and guide to the Jellyfin server, with a daily guide update (admin account), so other Jellyfin apps get the channels. The same channel is only shown once.
 - **Trending:** three rows: *Trending movies* (from Li'Server), *Trending TV shows* (the most followed shows with new episodes these days, from TVmaze) and *Airing today*. Titles on your server are marked ✓, get the preview and info window like everywhere else, and play with OK; the rest show **Request**, which opens Li'Server's search for them. The movies need a Li'Server sign-in; the shows don't.
 - **Title pages:**
   - poster art, logo, rating, runtime and genres
@@ -230,6 +237,7 @@ What airs today and what is trending, as tiles. Pick one to search for it straig
 | Cards & sizes | Poster size, wide tile size, selected card zoom, titles and ratings on cards, A–Z letters (left, right, off) |
 | Menu & icons | Icon size, sidebar size and mode, reset the menu items |
 | Playback | Default player, **Picture** (Auto / Fit / Zoom / Stretch), stutter detection, remember the player that works, play the next episode automatically, match frame rate, tunneled playback, seek step, remember subtitle and audio delay per video, VLC passthrough, engine used as external player |
+| Live TV | Add channels from your phone (QR), playlist (M3U) and TV guide (EPG) links, channels from playlist / Jellyfin / both, **update the guide every day** (or 6 / 12 hours, a week, by hand), Update now, player for Live TV, start with the last channel, set up Live TV on the Jellyfin server, remove the playlist |
 | Subtitles & audio | Show subtitles, preferred subtitle language, full ASS / SSA styling, size, position, style, colour, preferred audio language |
 | Li'Server | Open as TV screen or website, address, username, password (stored encrypted), sign in automatically, page zoom, forget the login |
 | Updates & about | **Check for updates**, check automatically, **Older versions**, **Lolish's Manager** (install / update / open LolTube) |

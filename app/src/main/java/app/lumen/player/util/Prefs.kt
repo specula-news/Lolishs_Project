@@ -146,6 +146,57 @@ class Prefs(context: Context) {
 		get() = bool("ui_info_anim", true)
 		set(value) = putBool("ui_info_anim", value)
 
+	// Live TV ------------------------------------------------------------------------------------
+
+	/** Channels from: 0 = Jellyfin and your playlist, 1 = only your playlist, 2 = only Jellyfin. */
+	var liveSource: Int
+		get() = int("live_source", 0)
+		set(value) = putInt("live_source", value)
+
+	/** Your channel list (M3U link). */
+	var liveM3u: String?
+		get() = str("live_m3u")
+		set(value) = putStr("live_m3u", value?.trim()?.takeIf { it.isNotEmpty() })
+
+	/** The TV guide (XMLTV link); empty = the one named in the playlist. */
+	var liveEpg: String?
+		get() = str("live_epg")
+		set(value) = putStr("live_epg", value?.trim()?.takeIf { it.isNotEmpty() })
+
+	/** Hours between guide updates: 24 (every day, the default), 12, 6, 168 (a week) or 0 (only by hand). */
+	var liveGuideHours: Int
+		get() = int("live_guide_hours", 24)
+		set(value) = putInt("live_guide_hours", value)
+
+	/** When the playlist and guide were last downloaded. */
+	var liveUpdated: Long
+		get() = sp.getLong("live_updated", 0L)
+		set(value) = sp.edit { putLong("live_updated", value) }
+
+	/** Player for Live TV: 0 = ExoPlayer, 1 = VLC. */
+	var livePlayer: Int
+		get() = int("live_player", 0)
+		set(value) = putInt("live_player", value)
+
+	/** Open Live TV straight into the last channel. */
+	var liveResume: Boolean
+		get() = bool("live_resume", false)
+		set(value) = putBool("live_resume", value)
+
+	var liveLastChannel: String?
+		get() = str("live_last_channel")
+		set(value) = putStr("live_last_channel", value)
+
+	/** The group last picked on the Live TV page. */
+	var liveGroup: String?
+		get() = str("live_group")
+		set(value) = putStr("live_group", value)
+
+	/** Favourite channels (their keys). */
+	var liveFavorites: Set<String>
+		get() = sp.getStringSet("live_favorites", emptySet())?.toSet() ?: emptySet()
+		set(value) = sp.edit { putStringSet("live_favorites", value) }
+
 	/** The small download window at the bottom: just the speed (true) or the full card. */
 	var miniCollapsed: Boolean
 		get() = bool("ui_mini_collapsed", false)

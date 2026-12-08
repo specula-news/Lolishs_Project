@@ -61,6 +61,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		private const val EXTRA_ITEM_ID = "lolish.item_id"
 		private const val EXTRA_START_MS = "lolish.start_ms"
 		private const val EXTRA_MODE = "lolish.mode"
+		private const val EXTRA_LIVE_INDEX = "lolish.live_index"
 		private val SKIPPABLE = setOf("Intro", "Outro", "Recap", "Preview", "Commercial")
 		private val SPEEDS = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
 		/** "Track 3", "Undefined", "External 1"… names that say nothing about the language. */
@@ -74,6 +75,11 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		private val SUBTITLE_INDEX = Regex("/Subtitles/(\\d+)/", RegexOption.IGNORE_CASE)
 
 		/** Plays a Jellyfin item inside the app. [startMs] -1 resumes where you left off. */
+		/** Live TV: plays channel [index] of [app.lumen.player.livetv.LiveTv.playQueue]; ▲ ▼ / CH+ CH− change channel. */
+		fun playLive(context: Context, index: Int) {
+			context.startActivity(Intent(context, PlayerActivity::class.java).putExtra(EXTRA_LIVE_INDEX, index))
+		}
+
 		fun play(context: Context, itemId: String, startMs: Long = -1L, mode: PlayerMode? = null) {
 			context.startActivity(
 				Intent(context, PlayerActivity::class.java)
@@ -224,6 +230,19 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
 			override fun handleOnBackPressed() = handleBack()
 		})
+
+		val liveIndex = intent.getIntExtra(EXTRA_LIVE_INDEX, -1)
+		if (liveIndex >= 0) {
+			val queue = app.lumen.player.livetv.LiveTv.playQueue
+			if (queue.isEmpty()) {
+				finish()
+				return
+			}
+			liveQueue = queue
+			tune(liveIndex, quick = false)
+			handler.post(ticker)
+			return
+		}
 
 		val itemId = intent.getStringExtra(EXTRA_ITEM_ID)
 		if (itemId != null) {
@@ -1220,6 +1239,14 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 					finishWithResult(completed = false)
 					return true
 				}
+				KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (isLive) {
+					tune(livePos + 1, quick = true)
+					return true
+				}
+				KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> if (isLive) {
+					tune(livePos - 1, quick = true)
+					return true
+				}
 				KeyEvent.KEYCODE_CAPTIONS -> {
 					openPanel(PanelType.SUBTITLES)
 					return true
@@ -1262,16 +1289,29 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 						return true
 					}
 					KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+						if (isLive) {
+							// Live TV: no seeking, just what's on.
+							showChannelBanner()
+							return true
+						}
 						// Just the timeline and the times, so you see the picture while you seek.
 						showSeekBar()
 						onScrub(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, event.repeatCount)
 						return true
 					}
 					KeyEvent.KEYCODE_DPAD_UP -> {
+						if (isLive) {
+							tune(livePos + 1, quick = true)
+							return true
+						}
 						showControls(timeline)
 						return true
 					}
 					KeyEvent.KEYCODE_DPAD_DOWN -> {
+						if (isLive) {
+							tune(livePos - 1, quick = true)
+							return true
+						}
 						showControls(btnPlay)
 						return true
 					}
@@ -1279,6 +1319,89 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			}
 		}
 		return super.dispatchKeyEvent(event)
+	}
+
+	// Live TV ------------------------------------------------------------------------------------
+
+	private var liveQueue: List<app.lumen.player.livetv.LiveTv.Entry>? = null
+	private var livePos = 0
+	private var tuneJob: kotlinx.coroutines.Job? = null
+	private val isLive: Boolean get() = liveQueue != null
+	private var channelBanner: TextView? = null
+	private val hideBanner = Runnable { channelBanner?.animate()?.alpha(0f)?.setDuration(250L)?.start() }
+
+	/** Switches to channel [index] (wrapping around). [quick]: zapping, so wait a moment for more presses. */
+	private fun tune(index: Int, quick: Boolean) {
+		val queue = liveQueue ?: return
+		livePos = ((index % queue.size) + queue.size) % queue.size
+		val entry = queue[livePos]
+		prefs.liveLastChannel = entry.key
+		titleView.text = entry.title
+		loadingTitle.text = entry.title
+		showChannelBanner()
+		tuneJob?.cancel()
+		tuneJob = lifecycleScope.launch {
+			if (quick) kotlinx.coroutines.delay(400L)
+			loading.visibility = View.VISIBLE
+			errorCard.visibility = View.GONE
+			var headers = entry.headers
+			val address = if (entry.source.startsWith("jf:")) {
+				val current = api.session()
+				if (current == null) {
+					showError("Sign in to Jellyfin to watch its channels.", 0L)
+					return@launch
+				}
+				headers = headers + ("Authorization" to api.authorizationHeader(current.token))
+				runCatching { api.liveStream(current, entry.source.removePrefix("jf:")) }.getOrElse {
+					showError("The server couldn't start ${entry.title} (${it.message}).", 0L)
+					return@launch
+				}
+			} else {
+				entry.source
+			}
+			request = PlayRequest(
+				uri = Uri.parse(address),
+				title = entry.title,
+				startPositionMs = 0L,
+				subtitles = emptyList(),
+				headers = headers,
+				fileName = null,
+				callerPackage = null,
+			)
+			subtitlesForEngine = emptyList()
+			startEngine(if (prefs.livePlayer == 1) EngineKind.VLC else EngineKind.EXO, 0L)
+		}
+	}
+
+	/** A few seconds of: channel, what's on now and next. */
+	private fun showChannelBanner() {
+		val queue = liveQueue ?: return
+		val entry = queue[livePos]
+		val banner = channelBanner ?: TextView(this).apply {
+			background = ContextCompat.getDrawable(this@PlayerActivity, R.drawable.bg_hud)
+			setTextColor(0xFFFFFFFF.toInt())
+			setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+			setLineSpacing(0f, 1.25f)
+			typeface = Ui.medium(this@PlayerActivity)
+			setPadding(Ui.dp(this@PlayerActivity, 22), Ui.dp(this@PlayerActivity, 14), Ui.dp(this@PlayerActivity, 24), Ui.dp(this@PlayerActivity, 14))
+			elevation = Ui.dp(this@PlayerActivity, 12).toFloat()
+			findViewById<FrameLayout>(R.id.root).addView(this, FrameLayout.LayoutParams(
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.START,
+			).apply { setMargins(Ui.dp(this@PlayerActivity, 48), 0, Ui.dp(this@PlayerActivity, 48), Ui.dp(this@PlayerActivity, 44)) })
+		}.also { channelBanner = it }
+		val clock = DateFormat.getTimeFormat(this)
+		val now = app.lumen.player.livetv.LiveTv.now(entry.key)
+		val next = app.lumen.player.livetv.LiveTv.next(entry.key)
+		banner.text = buildString {
+			append(entry.title)
+			if (now != null) append("\nNow   ${clock.format(Date(now.start))}–${clock.format(Date(now.end))}   ${now.title}")
+			if (next != null) append("\nNext  ${clock.format(Date(next.start))}   ${next.title}")
+			append("\n▲ ▼  change channel  ·  ${livePos + 1} / ${queue.size}")
+		}
+		banner.alpha = 1f
+		banner.visibility = View.VISIBLE
+		handler.removeCallbacks(hideBanner)
+		handler.postDelayed(hideBanner, 5_000L)
 	}
 
 	private fun handleBack() {
