@@ -8,6 +8,7 @@ import java.io.File
 class LolishApp : Application() {
 	override fun onCreate() {
 		super.onCreate()
+		app.lumen.player.util.Updater.init(this)
 		val previous = Thread.getDefaultUncaughtExceptionHandler()
 		Thread.setDefaultUncaughtExceptionHandler { thread, error ->
 			runCatching {

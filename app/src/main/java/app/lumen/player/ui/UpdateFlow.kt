@@ -120,7 +120,7 @@ class UpdateFlow(private val activity: BaseActivity, private val toast: (String)
 		val notes = release.notes.lines().filter { it.isNotBlank() }.take(8).joinToString("\n").take(500)
 		val message = buildString {
 			append("Version ${release.version} is ready (you have ${Updater.currentVersion}).")
-			if (release.apkSize > 0) append("\nDownload: ${release.apkSize / (1024 * 1024)} MB")
+			if (release.apkSize > 0) append("\nDownload: ${release.apkSize / (1024 * 1024)} MB, from ${release.from}")
 			if (notes.isNotBlank()) append("\n\n").append(notes)
 		}
 		AlertDialog.Builder(activity)

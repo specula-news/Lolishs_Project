@@ -588,7 +588,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 
 	private fun buildAbout(b: PanelBuilder) {
 		b.header("Updates")
-		b.action("Check for updates", "You have ${BuildConfig.VERSION_NAME}") { host.checkForUpdates() }
+		b.action("Check for updates", "You have ${BuildConfig.VERSION_NAME} · from your Li'Server, GitHub as backup") { host.checkForUpdates() }
 		b.toggle("Check automatically", "Looks for a new version when the app starts", isOn = { prefs.autoUpdateCheck }) {
 			prefs.autoUpdateCheck = it
 		}

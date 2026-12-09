@@ -23,6 +23,12 @@ object AppManager {
 			repo = "specula-news/loltube",
 			packageName = "app.loltube.tv",
 		),
+		ManagedApp(
+			name = "Loltab",
+			about = "Web browser for the TV, without ads",
+			repo = "specula-news/loltab",
+			packageName = "app.loltab.browser",
+		),
 	)
 
 	/** The installed version ("1.0.1"), or null when the app isn't on this TV. */

@@ -31,16 +31,67 @@ data class Release(
 	val versionCode: Int = 0,
 	val appName: String = "Lolflix",
 	val packageName: String? = null,
+	/** "Li'Server" or "GitHub": where this release was found. */
+	val from: String = "GitHub",
 )
 
 /**
- * Self-update from GitHub Releases: every push to main builds the APKs and publishes them as a
- * release (see .github/workflows/build.yml). The app downloads the APK for its own flavor and
- * hands it to Android's package installer, which asks the user to confirm.
+ * Self-update: Li'Server builds and publishes every version (its Projects page) and backs it up to GitHub
+ * Releases. The app asks Li'Server first (Settings › Li'Server, see [UpdateServer]) and GitHub when Li'Server
+ * has no release or can't be reached, downloads the APK for its own flavor and hands it to Android's package
+ * installer, which asks the user to confirm.
  */
 object Updater {
-	const val REPO = "specula-news/Lumen"
+	const val REPO = "specula-news/Lolishs_Project"
 	private const val USER_AGENT = "Lolflix-Updater"
+
+	/** Set once by [app.lumen.player.LolishApp]: where the Li'Server address is read from. */
+	@Volatile
+	private var appContext: Context? = null
+
+	fun init(context: Context) {
+		appContext = context.applicationContext
+	}
+
+	private fun open(url: String, connectMs: Int = 10_000): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+		connectTimeout = connectMs
+		readTimeout = 15_000
+		instanceFollowRedirects = true
+		setRequestProperty("Accept", "application/vnd.github+json")
+		setRequestProperty("User-Agent", USER_AGENT)
+	}
+
+	/**
+	 * The newest release of [repo] as GitHub's API gives it, and where it came from: Li'Server first, GitHub
+	 * (its backup) when Li'Server has no release with files or can't be reached. Null when neither has one.
+	 */
+	private fun latestJson(repo: String): Pair<JSONObject, String>? {
+		val server = appContext?.let { UpdateServer.base(it) }
+		if (server != null) {
+			try {
+				val c = open("$server/gh/repos/$repo/releases/latest", connectMs = 6_000)
+				try {
+					if (c.responseCode in 200..299) {
+						val json = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+						if ((json.optJSONArray("assets")?.length() ?: 0) > 0) return json to "Li'Server"
+					}
+				} finally {
+					c.disconnect()
+				}
+			} catch (e: Exception) {
+				// Li'Server not reachable from here: GitHub has the same releases
+			}
+		}
+		val c = open("https://api.github.com/repos/$repo/releases/latest")
+		try {
+			val code = c.responseCode
+			if (code == 404) return null
+			if (code !in 200..299) throw IOException("GitHub answered HTTP $code")
+			return JSONObject(c.inputStream.bufferedReader().use { it.readText() }) to "GitHub"
+		} finally {
+			c.disconnect()
+		}
+	}
 
 	val currentVersion: String get() = BuildConfig.VERSION_NAME
 
@@ -53,70 +104,46 @@ object Updater {
 
 	/** The newest release that has an APK for this build, or null if there is none yet. */
 	suspend fun latest(): Release? = withContext(Dispatchers.IO) {
-		val connection = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
-			connectTimeout = 10_000
-			readTimeout = 15_000
-			setRequestProperty("Accept", "application/vnd.github+json")
-			setRequestProperty("User-Agent", USER_AGENT)
-		}
-		try {
-			val code = connection.responseCode
-			if (code == 404) return@withContext null
-			if (code !in 200..299) throw IOException("GitHub answered HTTP $code")
-			val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-			val tag = json.optString("tag_name")
-			val assets = json.optJSONArray("assets") ?: return@withContext null
-			val flavorTag = "-${BuildConfig.FLAVOR}-"
-			for (i in 0 until assets.length()) {
-				val asset = assets.optJSONObject(i) ?: continue
-				val name = asset.optString("name")
-				if (name.endsWith(".apk") && name.contains(flavorTag)) {
-					return@withContext Release(
-						tag = tag,
-						version = tag.trimStart('v', 'V'),
-						notes = cleanNotes(json.optString("body").takeIf { it != "null" }.orEmpty()),
-						apkUrl = asset.optString("browser_download_url"),
-						apkSize = asset.optLong("size", -1L),
-					)
-				}
+		val (json, from) = latestJson(REPO) ?: return@withContext null
+		val tag = json.optString("tag_name")
+		val assets = json.optJSONArray("assets") ?: return@withContext null
+		val flavorTag = "-${BuildConfig.FLAVOR}-"
+		for (i in 0 until assets.length()) {
+			val asset = assets.optJSONObject(i) ?: continue
+			val name = asset.optString("name")
+			if (name.endsWith(".apk") && name.contains(flavorTag)) {
+				return@withContext Release(
+					tag = tag,
+					version = tag.trimStart('v', 'V'),
+					notes = cleanNotes(json.optString("body").takeIf { it != "null" }.orEmpty()),
+					apkUrl = asset.optString("browser_download_url"),
+					apkSize = asset.optLong("size", -1L),
+					from = from,
+				)
 			}
-			null
-		} finally {
-			connection.disconnect()
 		}
+		null
 	}
 
 	/** The newest release of another app of ours (Lolish's Manager), or null if it has no APK yet. */
 	suspend fun latestOf(app: ManagedApp): Release? = withContext(Dispatchers.IO) {
-		val connection = (URL("https://api.github.com/repos/${app.repo}/releases/latest").openConnection() as HttpURLConnection).apply {
-			connectTimeout = 10_000
-			readTimeout = 15_000
-			setRequestProperty("Accept", "application/vnd.github+json")
-			setRequestProperty("User-Agent", USER_AGENT)
-		}
-		try {
-			val code = connection.responseCode
-			if (code == 404) return@withContext null
-			if (code !in 200..299) throw IOException("GitHub answered HTTP $code")
-			val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-			val tag = json.optString("tag_name")
-			val assets = json.optJSONArray("assets") ?: return@withContext null
-			val apks = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }.filter { it.optString("name").endsWith(".apk") }
-			// The release build when there are several (debug / release).
-			val asset = apks.firstOrNull { it.optString("name").contains("release", ignoreCase = true) } ?: apks.firstOrNull()
-				?: return@withContext null
-			Release(
-				tag = tag,
-				version = tag.trimStart('v', 'V'),
-				notes = cleanNotes(json.optString("body").takeIf { it != "null" }.orEmpty()),
-				apkUrl = asset.optString("browser_download_url"),
-				apkSize = asset.optLong("size", -1L),
-				appName = app.name,
-				packageName = app.packageName,
-			)
-		} finally {
-			connection.disconnect()
-		}
+		val (json, from) = latestJson(app.repo) ?: return@withContext null
+		val tag = json.optString("tag_name")
+		val assets = json.optJSONArray("assets") ?: return@withContext null
+		val apks = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }.filter { it.optString("name").endsWith(".apk") }
+		// The release build when there are several (debug / release).
+		val asset = apks.firstOrNull { it.optString("name").contains("release", ignoreCase = true) } ?: apks.firstOrNull()
+			?: return@withContext null
+		Release(
+			tag = tag,
+			version = tag.trimStart('v', 'V'),
+			notes = cleanNotes(json.optString("body").takeIf { it != "null" }.orEmpty()),
+			apkUrl = asset.optString("browser_download_url"),
+			apkSize = asset.optLong("size", -1L),
+			appName = app.name,
+			packageName = app.packageName,
+			from = from,
+		)
 	}
 
 	/**
@@ -124,35 +151,23 @@ object Updater {
 	 * higher version code so Android installs them over this one. Newest first.
 	 */
 	suspend fun olderVersions(): List<Release> = withContext(Dispatchers.IO) {
-		val connection = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
-			connectTimeout = 10_000
-			readTimeout = 15_000
-			setRequestProperty("Accept", "application/vnd.github+json")
-			setRequestProperty("User-Agent", USER_AGENT)
-		}
-		try {
-			val code = connection.responseCode
-			if (code == 404) return@withContext emptyList()
-			if (code !in 200..299) throw IOException("GitHub answered HTTP $code")
-			val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-			val assets = json.optJSONArray("assets") ?: return@withContext emptyList()
-			val pattern = Regex("-v(\\d+(?:\\.\\d+)+)-${BuildConfig.FLAVOR}_rollback-c(\\d+)\\.apk$")
-			(0 until assets.length()).mapNotNull { i ->
-				val asset = assets.optJSONObject(i) ?: return@mapNotNull null
-				val match = pattern.find(asset.optString("name")) ?: return@mapNotNull null
-				val version = match.groupValues[1]
-				Release(
-					tag = "v$version",
-					version = version,
-					notes = "",
-					apkUrl = asset.optString("browser_download_url"),
-					apkSize = asset.optLong("size", -1L),
-					versionCode = match.groupValues[2].toIntOrNull() ?: 0,
-				)
-			}.filter { it.version != currentVersion }.sortedByDescending { it.versionCode }
-		} finally {
-			connection.disconnect()
-		}
+		val (json, from) = latestJson(REPO) ?: return@withContext emptyList()
+		val assets = json.optJSONArray("assets") ?: return@withContext emptyList()
+		val pattern = Regex("-v(\\d+(?:\\.\\d+)+)-${BuildConfig.FLAVOR}_rollback-c(\\d+)\\.apk$")
+		(0 until assets.length()).mapNotNull { i ->
+			val asset = assets.optJSONObject(i) ?: return@mapNotNull null
+			val match = pattern.find(asset.optString("name")) ?: return@mapNotNull null
+			val version = match.groupValues[1]
+			Release(
+				tag = "v$version",
+				version = version,
+				notes = "",
+				apkUrl = asset.optString("browser_download_url"),
+				apkSize = asset.optLong("size", -1L),
+				versionCode = match.groupValues[2].toIntOrNull() ?: 0,
+				from = from,
+			)
+		}.filter { it.version != currentVersion }.sortedByDescending { it.versionCode }
 	}
 
 	/** True when [candidate] (e.g. "v2.1.18") is newer than [current] (e.g. "2.1.17"). */

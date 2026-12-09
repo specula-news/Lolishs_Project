@@ -10,6 +10,7 @@
 	<!-- Lolish's Manager: sees whether our other apps (LolTube) are installed, and which version. -->
 	<queries>
 		<package android:name="app.loltube.tv" />
+		<package android:name="app.loltab.browser" />
 	</queries>
 
 	<!-- Runs on Android TV / Google TV / Fire TV, but does not require any of these. -->
@@ -61,6 +62,12 @@
 		<receiver
 			android:name=".util.UpdateReceiver"
 			android:exported="false" />
+
+		<!-- Gives LolTube and Loltab the Li'Server address (nothing else) so they update from it too. -->
+		<provider
+			android:name=".util.UpdateServerProvider"
+			android:authorities="${applicationId}.updateserver"
+			android:exported="true" />
 
 		<activity
 			android:name=".ui.DetailActivity"
