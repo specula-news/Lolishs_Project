@@ -66,7 +66,7 @@ class ExoEngine(
 
 	private val subtitleDelay = DelayHolder()
 	private val audioDelay = DelayHolder()
-	private val audioRules = AudioRules().apply { noPassthrough = prefs.exoNoPassthrough }
+	private val audioRules = AudioRules()
 	private val main = Handler(Looper.getMainLooper())
 	/** Sound that couldn't start: 1 = tried again as it was, 2 = tried again decoded to PCM. */
 	private var audioRetries = 0
@@ -499,10 +499,6 @@ class ExoEngine(
 		if (audioRetries == 2) {
 			audioRules.pcmOnly = true
 			trackSelector.setParameters(trackSelector.buildUponParameters().setTunnelingEnabled(false))
-			if (mime != null && mime != MimeTypes.AUDIO_RAW) {
-				audioRules.noPassthrough = audioRules.noPassthrough + mime
-				prefs.exoNoPassthrough = audioRules.noPassthrough
-			}
 		}
 		Log.w("ExoEngine", "Audio output failed ($mime), retry $audioRetries" + if (audioRetries == 2) " decoded to PCM" else "")
 		main.postDelayed({

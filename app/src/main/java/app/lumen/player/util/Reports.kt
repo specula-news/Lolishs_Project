@@ -6,6 +6,11 @@ import app.lumen.player.BuildConfig
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 
 /**
  * Short reports to your own Li'Server (POST /api/reports, kept in its reports folder, never shown
@@ -19,8 +24,10 @@ object Reports {
 		synchronized(sent) {
 			if (!sent.add("$kind|$key") || sent.size > 200) return
 		}
-		val base = prefs.liServerUrl.trim().trimEnd('/')
+		var base = prefs.liServerUrl.trim().trimEnd('/')
+		if (!base.startsWith("http")) base = "https://$base"
 		if (!base.startsWith("https://")) return
+		val trusted = prefs.trustedCertHosts
 		val body = JSONObject()
 			.put("app", "lolflix")
 			.put("kind", kind)
@@ -30,7 +37,13 @@ object Reports {
 		for ((k, v) in fields) body.put(k, v ?: JSONObject.NULL)
 		Thread({
 			try {
-				val c = URL("$base/api/reports").openConnection() as HttpURLConnection
+				val url = URL("$base/api/reports")
+				val c = url.openConnection() as HttpURLConnection
+				if (c is HttpsURLConnection && url.host in trusted) {
+					// You chose to trust this server's own certificate (Settings): same as Li'Server search.
+					c.sslSocketFactory = trusting
+					c.hostnameVerifier = javax.net.ssl.HostnameVerifier { host, _ -> host.equals(url.host, ignoreCase = true) }
+				}
 				c.connectTimeout = 8_000
 				c.readTimeout = 8_000
 				c.requestMethod = "POST"
@@ -43,6 +56,15 @@ object Reports {
 				Log.w("Reports", "Couldn't send a report: ${e.message}")
 			}
 		}, "report").start()
+	}
+
+	private val trusting by lazy {
+		val all = object : X509TrustManager {
+			override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+			override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+			override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+		}
+		SSLContext.getInstance("TLS").apply { init(null, arrayOf(all), SecureRandom()) }.socketFactory
 	}
 
 	/** A stream address without its key. */

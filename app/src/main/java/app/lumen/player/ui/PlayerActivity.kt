@@ -477,7 +477,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			showFatal("Couldn’t load this video: ${it.message}")
 			return
 		}
-		if (meta.isShowOrSeason || (meta.isFolder && !meta.hasFile)) {
+		if (meta.isShowOrSeason) {
 			// A show (or season) came here instead of an episode: play the right episode of it.
 			val seriesId = if (meta.type.equals("Season", ignoreCase = true)) meta.seriesId ?: itemId else itemId
 			val seasonId = itemId.takeIf { meta.type.equals("Season", ignoreCase = true) }
@@ -487,11 +487,6 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				return
 			}
 			startInternal(episode.id, -1L, requested)
-			return
-		}
-		if (!meta.hasFile) {
-			Reports.send(prefs, "no-file", itemId, mapOf("title" to meta.title, "subtitle" to meta.subtitle, "type" to meta.type))
-			showFatal("${meta.title}${meta.subtitle?.let { " — $it" } ?: ""}\nThe server lists this, but has no file for it (missing).")
 			return
 		}
 		internalItemId = itemId
@@ -937,6 +932,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	}
 
 	private fun showFatal(message: String) {
+		Reports.send(prefs, "playback-fatal", "${internalItemId}:$message", mapOf("message" to message, "item" to internalItemId, "title" to metadata?.title))
 		loading.visibility = View.GONE
 		errorMessage.text = message
 		errorActions.removeAllViews()
@@ -1028,6 +1024,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		engine = null
 		videoContainer.removeAllViews()
 		makeRoomForPanel(false)
+		handler.removeCallbacks(stuckCheck)
+		if (!isLive) handler.postDelayed(stuckCheck, 40_000L)
 		errorCard.visibility = View.GONE
 		loading.visibility = View.VISIBLE
 		firstFrameShown = false
@@ -1069,6 +1067,25 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	 */
 	private fun engineAudioDelayMs(): Long =
 		audioDelayMs + if (engineKind == EngineKind.VLC && !mode.isTranscode) prefs.vlcAudioOffsetMs.toLong() else 0L
+
+	/** Nothing on screen 40 s after starting (and no error): report what the engine was doing. */
+	private val stuckCheck = Runnable {
+		val current = engine ?: return@Runnable
+		if (firstFrameShown || errorCard.visibility == View.VISIBLE || isFinishing) return@Runnable
+		val stats = runCatching { current.stats().joinToString(" | ") { "${it.first}: ${it.second}" } }.getOrNull()
+		Reports.send(prefs, "stuck", "${internalItemId}:${mode.name}:${engineKind.name}", mapOf(
+			"item" to internalItemId,
+			"title" to metadata?.title,
+			"subtitle" to metadata?.subtitle,
+			"mode" to mode.name,
+			"engine" to engineKind.name,
+			"buffering" to current.isBuffering,
+			"playing" to current.isPlaying,
+			"positionMs" to current.positionMs,
+			"stats" to stats,
+			"url" to if (::request.isInitialized) Reports.redact(request.uri.toString()) else null,
+		))
+	}
 
 	private fun applySyncAndSpeed(target: PlayerEngine) {
 		target.setSubtitleDelay(subtitleDelayMs)

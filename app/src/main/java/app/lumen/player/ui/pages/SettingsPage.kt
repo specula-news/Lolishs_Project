@@ -546,13 +546,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			value = { Formatters.delay(prefs.vlcAudioOffsetMs.toLong()) }) { d, repeat ->
 			prefs.vlcAudioOffsetMs = (prefs.vlcAudioOffsetMs + d * (if (repeat > 12) 100 else if (repeat > 4) 25 else 5)).coerceIn(-2000, 2000)
 		}
-		if (prefs.exoNoPassthrough.isNotEmpty()) {
-			b.action("ExoPlayer decodes: " + prefs.exoNoPassthrough.joinToString { it.substringAfter('/').uppercase() },
-				"Their passthrough failed on this TV, so they play as PCM. OK: try passthrough again") {
-				prefs.exoNoPassthrough = emptySet()
-				host.toast("ExoPlayer will try passthrough again")
-			}
-		}
+
 		b.stepper("External-player engine", "When another app (e.g. Jellyfin) opens a video here", value = { prefs.engineMode.label }) { d, _ ->
 			val values = Prefs.EngineMode.entries
 			prefs.engineMode = values[(prefs.engineMode.ordinal + d + values.size) % values.size]
