@@ -301,6 +301,24 @@ class JellyfinApi(private val prefs: Prefs) {
 			seasonId?.let { put("seasonId", it) }
 		}))
 
+	/**
+	 * The episode to play for a show (or one of its seasons): the next one up, else the first
+	 * unwatched one, else the first one. Only episodes that have a file: the server knows about
+	 * missing ("Virtual") episodes too, but can't stream them (it answers HTTP 400).
+	 */
+	suspend fun episodeToPlay(session: Session, seriesId: String, seasonId: String? = null): JfItem? {
+		fun hasFile(e: JfItem) = e.type == "Episode" && !e.locationType.equals("Virtual", ignoreCase = true)
+		if (seasonId == null) {
+			runCatching { nextUp(session, 1, seriesId) }.getOrNull()?.firstOrNull { hasFile(it) }?.let { return it }
+		}
+		val all = episodes(session, seriesId, seasonId).filter { hasFile(it) }
+		val regular = all.filter { it.parentIndex != 0 }          // specials (season 0) last
+		return regular.firstOrNull { it.userData?.played != true }
+			?: regular.firstOrNull()
+			?: all.firstOrNull { it.userData?.played != true }
+			?: all.firstOrNull()
+	}
+
 	/** The episode after [episodeId], if any. */
 	suspend fun nextEpisode(session: Session, seriesId: String, episodeId: String): JfItem? {
 		val list = itemsArray(get(session, "/Shows/$seriesId/Episodes", mapOf(

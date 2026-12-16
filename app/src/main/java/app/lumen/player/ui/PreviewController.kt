@@ -437,9 +437,9 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 
 	/** Movies and episodes play themselves; a show (or season) plays its next (or first) episode. */
 	private suspend fun resolve(target: JfItem): JfItem? = when (target.type) {
-		"Series" -> host.api.nextUp(host.session, 1, target.id).firstOrNull()
-			?: host.api.episodes(host.session, target.id, null).firstOrNull()
-		"Season" -> target.seriesId?.let { series -> host.api.episodes(host.session, series, target.id).firstOrNull() }
+		"Series" -> host.api.episodeToPlay(host.session, target.id)
+		"Season" -> target.seriesId?.let { series -> host.api.episodeToPlay(host.session, series, target.id) }
+		"Episode" -> target.takeIf { !it.locationType.equals("Virtual", ignoreCase = true) }
 		else -> target
 	}
 

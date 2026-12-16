@@ -525,7 +525,9 @@ class ExoEngine(
 	private fun describeError(error: PlaybackException): String = when (error.errorCode) {
 		PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
 		PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Can't reach the server. Check your network connection."
-		PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server refused the stream (${error.cause?.message ?: "HTTP error"})."
+		PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+			if (error.cause?.message?.contains("400") == true) "The server has no file to play for this (HTTP 400): it may be a missing episode."
+			else "The server refused the stream (${error.cause?.message ?: "HTTP error"})."
 		PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "The file could not be found."
 		PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "This container format isn't supported by ExoPlayer."
 		PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,

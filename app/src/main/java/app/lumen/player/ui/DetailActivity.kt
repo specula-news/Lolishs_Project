@@ -194,8 +194,7 @@ class DetailActivity : BaseActivity() {
 				addCommonButtons(item)
 				lifecycleScope.launch {
 					val seriesId = item.seriesId?.takeIf { item.type == "Season" } ?: item.id
-					val next = runCatching { api.nextUp(session, 1, seriesId).firstOrNull() }.getOrNull()
-						?: runCatching { api.episodes(session, seriesId, item.id.takeIf { item.type == "Season" }).firstOrNull() }.getOrNull()
+					val next = runCatching { api.episodeToPlay(session, seriesId, item.id.takeIf { item.type == "Season" }) }.getOrNull()
 					playTarget = next
 					if (next == null || isFinishing) return@launch
 					val focusPlay = !userMoved || actions.findFocus() != null || currentFocus == null

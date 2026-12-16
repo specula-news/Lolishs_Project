@@ -926,10 +926,7 @@ class MainActivity : BaseActivity() {
 	private fun playNextEpisode(item: JfItem) {
 		lifecycleScope.launch {
 			val seriesId = if (item.type == "Season") item.seriesId ?: item.id else item.id
-			val next = runCatching { api.nextUp(session, 1, seriesId).firstOrNull() }.getOrNull()
-				?: runCatching {
-					api.episodes(session, seriesId, item.id.takeIf { item.type == "Season" }).firstOrNull { it.locationType != "Virtual" }
-				}.getOrNull()
+			val next = runCatching { api.episodeToPlay(session, seriesId, item.id.takeIf { item.type == "Season" }) }.getOrNull()
 			if (next != null) PlayerActivity.play(this@MainActivity, next.id, -1L) else DetailActivity.start(this@MainActivity, item.id)
 		}
 	}

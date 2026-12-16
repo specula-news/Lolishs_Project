@@ -714,11 +714,12 @@ class HomePage(host: MainActivity) : Page(host) {
 			return
 		}
 		host.lifecycleScope.launch {
-			val next = runCatching {
-				host.api.nextUp(host.session, 1, item.id).firstOrNull()
-					?: host.api.episodes(host.session, item.id, null).firstOrNull()
-			}.getOrNull()
-			if (next != null) PlayerActivity.play(host, next.id, startMs = -1L) else DetailActivity.start(host, item.id)
+			val next = runCatching { host.api.episodeToPlay(host.session, item.id) }.getOrNull()
+			if (next != null) PlayerActivity.play(host, next.id, startMs = -1L)
+			else {
+				host.toast("No episode of ${item.name} is on the server yet")
+				DetailActivity.start(host, item.id)
+			}
 		}
 	}
 
