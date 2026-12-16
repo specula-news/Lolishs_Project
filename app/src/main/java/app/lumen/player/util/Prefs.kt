@@ -65,8 +65,8 @@ class Prefs(context: Context) {
 
 	/** VLC (original file) sound offset on this TV, in ms; negative = sound earlier. */
 	var vlcAudioOffsetMs: Int
-		get() = int("vlc_audio_offset", -275)
-		set(value) = putInt("vlc_audio_offset", value)
+		get() = int("vlc_sound_offset", -265)
+		set(value) = putInt("vlc_sound_offset", value)
 
 	/** Sound formats whose passthrough failed with ExoPlayer on this TV: decoded to PCM instead. */
 	var exoNoPassthrough: Set<String>

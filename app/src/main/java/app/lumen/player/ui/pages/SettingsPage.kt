@@ -544,7 +544,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		}
 		b.stepper("VLC sound offset", "VLC · Direct on this TV, every video (negative = sound earlier)",
 			value = { Formatters.delay(prefs.vlcAudioOffsetMs.toLong()) }) { d, repeat ->
-			prefs.vlcAudioOffsetMs = (prefs.vlcAudioOffsetMs + d * (if (repeat > 6) 100 else 25)).coerceIn(-2000, 2000)
+			prefs.vlcAudioOffsetMs = (prefs.vlcAudioOffsetMs + d * (if (repeat > 12) 100 else if (repeat > 4) 25 else 5)).coerceIn(-2000, 2000)
 		}
 		if (prefs.exoNoPassthrough.isNotEmpty()) {
 			b.action("ExoPlayer decodes: " + prefs.exoNoPassthrough.joinToString { it.substringAfter('/').uppercase() },

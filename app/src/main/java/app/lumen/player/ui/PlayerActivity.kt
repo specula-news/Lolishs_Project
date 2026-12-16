@@ -49,6 +49,7 @@ import app.lumen.player.util.Formatters
 import app.lumen.player.util.Images
 import app.lumen.player.util.Ui
 import app.lumen.player.util.Prefs
+import app.lumen.player.util.Reports
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -474,6 +475,23 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		errorCard.visibility = View.GONE
 		val meta = runCatching { api.item(currentSession, itemId, null) }.getOrElse {
 			showFatal("Couldn’t load this video: ${it.message}")
+			return
+		}
+		if (meta.isShowOrSeason || (meta.isFolder && !meta.hasFile)) {
+			// A show (or season) came here instead of an episode: play the right episode of it.
+			val seriesId = if (meta.type.equals("Season", ignoreCase = true)) meta.seriesId ?: itemId else itemId
+			val seasonId = itemId.takeIf { meta.type.equals("Season", ignoreCase = true) }
+			val episode = runCatching { api.episodeToPlay(currentSession, seriesId, seasonId) }.getOrNull()
+			if (episode == null || episode.id == itemId) {
+				showFatal("No episode of ${meta.title} is on the server yet.")
+				return
+			}
+			startInternal(episode.id, -1L, requested)
+			return
+		}
+		if (!meta.hasFile) {
+			Reports.send(prefs, "no-file", itemId, mapOf("title" to meta.title, "subtitle" to meta.subtitle, "type" to meta.type))
+			showFatal("${meta.title}${meta.subtitle?.let { " — $it" } ?: ""}\nThe server lists this, but has no file for it (missing).")
 			return
 		}
 		internalItemId = itemId
@@ -1009,6 +1027,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		}
 		engine = null
 		videoContainer.removeAllViews()
+		makeRoomForPanel(false)
 		errorCard.visibility = View.GONE
 		loading.visibility = View.VISIBLE
 		firstFrameShown = false
@@ -1095,6 +1114,13 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		if (isInternal) {
 			if (canFallback && mode.engine == PlayerMode.Engine.EXO && PlayerMode.VLC_DIRECT !in triedModes && !mode.isTranscode) {
 				switchMode(PlayerMode.VLC_DIRECT)
+				return
+			}
+			if (mode.isTranscode && message.contains("HTTP 400") && PlayerMode.EXO_DIRECT !in triedModes) {
+				// The server refused to transcode it (a remembered player for this show, say): the original file.
+				prefs.forgetPlayerMode(internalItemId, metadata?.seriesId)
+				showToast("The server couldn’t convert it: playing the original file")
+				switchMode(PlayerMode.EXO_DIRECT)
 				return
 			}
 			showError(message, position)
@@ -1732,6 +1758,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		}
 		setControlsFocusable(false)
 		buildPanel(type)
+		makeRoomForPanel(true)
 		// Always ends fully on screen, also when it opens while it was still sliding away.
 		panel.animate().cancel()
 		if (panel.visibility != View.VISIBLE) {
@@ -1749,6 +1776,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	private fun closePanel(showBars: Boolean = true) {
 		val type = panelType ?: return
 		panelType = null
+		makeRoomForPanel(false)
 		panel.animate().cancel()
 		panel.animate().translationX(resources.getDimension(R.dimen.panel_width)).setDuration(200L).withEndAction {
 			if (panelType == null) panel.visibility = View.GONE
@@ -1762,6 +1790,20 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			timeline.requestFocus()
 		}
 		saveDelays()
+	}
+
+	/**
+	 * VLC draws its picture and its subtitles on two video layers; on this TV they cover the side
+	 * menu for some films (ExoPlayer's single layer doesn't). With VLC the picture moves to the left
+	 * of the menu while it is open, so nothing of VLC's is under it.
+	 */
+	private fun makeRoomForPanel(open: Boolean) {
+		val lp = videoContainer.layoutParams as? FrameLayout.LayoutParams ?: return
+		val want = if (open && engineKind == EngineKind.VLC) resources.getDimensionPixelSize(R.dimen.panel_width) else 0
+		if (lp.marginEnd == want && lp.rightMargin == want) return
+		lp.marginEnd = want
+		lp.rightMargin = want
+		videoContainer.layoutParams = lp
 	}
 
 	private fun isInside(view: View, parent: ViewGroup): Boolean {
@@ -2090,6 +2132,23 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	}
 
 	private fun showError(message: String, positionMs: Long) {
+		if (!isLive) {
+			val meta = metadata
+			val streamUrl = if (::request.isInitialized) request.uri.toString() else null
+			Reports.send(prefs, "playback-error", "${internalItemId ?: streamUrl}:${mode.name}:${engineKind.name}", mapOf(
+				"message" to message,
+				"item" to internalItemId,
+				"title" to meta?.title,
+				"subtitle" to meta?.subtitle,
+				"type" to meta?.type,
+				"container" to meta?.container,
+				"mode" to mode.name,
+				"engine" to engineKind.name,
+				"tried" to triedModes.joinToString { it.name },
+				"positionMs" to positionMs,
+				"url" to streamUrl?.let { Reports.redact(it) },
+			))
+		}
 		loading.visibility = View.GONE
 		buffering.visibility = View.GONE
 		if (panelType != null) closePanel()

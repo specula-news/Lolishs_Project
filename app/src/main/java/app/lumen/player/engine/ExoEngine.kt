@@ -25,6 +25,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -525,9 +526,14 @@ class ExoEngine(
 	private fun describeError(error: PlaybackException): String = when (error.errorCode) {
 		PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
 		PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Can't reach the server. Check your network connection."
-		PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-			if (error.cause?.message?.contains("400") == true) "The server has no file to play for this (HTTP 400): it may be a missing episode."
-			else "The server refused the stream (${error.cause?.message ?: "HTTP error"})."
+		PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
+			val http = error.cause as? HttpDataSource.InvalidResponseCodeException
+			val said = http?.responseBody?.let { runCatching { String(it, Charsets.UTF_8) }.getOrNull() }
+				?.replace(Regex("<[^>]+>"), " ")?.replace(Regex("\\s+"), " ")?.trim()?.take(240)?.takeIf { it.isNotBlank() }
+			val code = http?.responseCode ?: 0
+			(if (code == 400) "The server refused to play this (HTTP 400)." else "The server refused the stream (${error.cause?.message ?: "HTTP error"}).") +
+				(said?.let { "\nServer said: $it" } ?: "")
+		}
 		PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "The file could not be found."
 		PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "This container format isn't supported by ExoPlayer."
 		PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,

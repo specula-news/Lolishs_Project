@@ -65,8 +65,13 @@ data class ItemMetadata(
 	val resumeMs: Long = 0L,
 	val container: String? = null,
 	val bitrate: Int = 0,
+	/** False for an item the server lists but has no file for ("Virtual", no media sources). */
+	val hasFile: Boolean = true,
+	val isFolder: Boolean = false,
 ) {
 	val isEpisode: Boolean get() = type.equals("Episode", ignoreCase = true)
+	/** A show or a season: something to pick an episode from, not something to stream. */
+	val isShowOrSeason: Boolean get() = type.equals("Series", ignoreCase = true) || type.equals("Season", ignoreCase = true)
 }
 
 data class SubtitleTarget(
@@ -528,6 +533,9 @@ class JellyfinApi(private val prefs: Prefs) {
 			resumeMs = (userData?.optLong("PlaybackPositionTicks", 0L) ?: 0L) / 10_000L,
 			container = source?.str("Container"),
 			bitrate = source?.optInt("Bitrate", 0) ?: 0,
+			hasFile = !json.str("LocationType").equals("Virtual", ignoreCase = true) &&
+				!(json.has("MediaSources") && sources.isEmpty() && !json.optBoolean("IsFolder", false)),
+			isFolder = json.optBoolean("IsFolder", false),
 		)
 	}
 
