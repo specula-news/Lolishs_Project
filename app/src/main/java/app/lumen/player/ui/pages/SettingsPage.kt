@@ -288,6 +288,105 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				if (!url.equals(current, ignoreCase = true)) host.changeServer(url)
 			}
 		}
+		buildYourSettings(b)
+	}
+
+	/**
+	 * Your settings: kept on this TV only, or also on Li'Server in your Li'Server account, so they follow you
+	 * to every TV with Lolflix. Sign-ins, passwords, servers and this TV's player choices always stay here.
+	 */
+	private fun buildYourSettings(b: PanelBuilder) {
+		val onServer = prefs.settingsOnLiServer
+		val who = prefs.liServerUser
+		b.header("Your settings")
+		b.stepper(
+			"Where your settings are kept",
+			"On Li'Server they follow you to every TV and phone with Lolflix (needs your Li'Server sign-in)",
+			value = { if (prefs.settingsOnLiServer) "On Li'Server" + (who?.let { " ($it)" } ?: "") else "On this TV only" },
+		) { _, _ -> setSettingsOnLiServer(!prefs.settingsOnLiServer) }
+		b.action("Save to Li'Server now", if (onServer) "Changes are also saved by themselves a few seconds after you make them" else "A copy in your Li'Server account") {
+			if (!liServerReady()) return@action
+			host.lifecycleScope.launch {
+				runCatching { app.lumen.player.util.SettingsSync.push(prefs) }
+					.onSuccess { host.toast("Your settings are saved on Li'Server") }
+					.onFailure { host.toast(it.message ?: "Couldn't save on Li'Server") }
+			}
+		}
+		b.action("Load from Li'Server", "Replaces this TV's settings with the ones saved on Li'Server") {
+			if (!liServerReady()) return@action
+			Dialogs.confirm(host, "Load your settings from Li'Server?", "This TV's settings are replaced with the ones saved in your Li'Server account. Sign-ins and this TV's player choices stay as they are.", "Load") {
+				host.lifecycleScope.launch {
+					runCatching { app.lumen.player.util.SettingsSync.pull(prefs) }
+						.onSuccess { changed ->
+							if (changed) host.restart(openPage = "settings") else host.toast("Already the same as on Li'Server")
+						}
+						.onFailure { host.toast(it.message ?: "Couldn't load from Li'Server") }
+				}
+			}
+		}
+		b.note("Kept: look, Home rows, menu, subtitles, Live TV, tracked shows and sort orders. Never: passwords, sign-ins, servers or this TV's player choices.")
+	}
+
+	/** Settings on Li'Server need this user's Li'Server sign-in. */
+	private fun liServerReady(): Boolean {
+		if (prefs.liServerUser != null) return true
+		Dialogs.confirm(
+			host,
+			"Sign in to Li'Server first",
+			"Your settings are saved in your Li'Server account. Add your Li'Server username and password under Settings › Li'Server.",
+			"Open Li'Server settings",
+		) { showSection(Section.LISERVER, focusList = true) }
+		return false
+	}
+
+	private fun setSettingsOnLiServer(on: Boolean) {
+		if (!on) {
+			prefs.settingsOnLiServer = false
+			host.toast("Your settings are kept on this TV only")
+			showSection(Section.USERS, focusList = true)
+			return
+		}
+		if (!liServerReady()) return
+		host.lifecycleScope.launch {
+			val info = runCatching { app.lumen.player.util.SettingsSync.remoteInfo(prefs) }
+			info.exceptionOrNull()?.let {
+				host.toast(it.message ?: "Can't reach Li'Server")
+				return@launch
+			}
+			val remote = info.getOrNull()
+			if (remote == null) {
+				prefs.settingsOnLiServer = true
+				runCatching { app.lumen.player.util.SettingsSync.push(prefs) }
+					.onSuccess { host.toast("Your settings are saved on Li'Server now") }
+					.onFailure { host.toast(it.message ?: "Couldn't save on Li'Server") }
+				showSection(Section.USERS, focusList = true)
+				return@launch
+			}
+			val (saved, device) = remote
+			val date = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(saved * 1000L))
+			android.app.AlertDialog.Builder(host)
+				.setTitle("Li'Server already has your settings")
+				.setMessage("Saved${if (device.isNotBlank()) " from $device" else ""} on $date.\n\nUse those on this TV, or replace them with this TV's settings?")
+				.setPositiveButton("Use Li'Server's") { _, _ ->
+					prefs.settingsOnLiServer = true
+					host.lifecycleScope.launch {
+						runCatching { app.lumen.player.util.SettingsSync.pull(prefs) }
+							.onSuccess { changed -> if (changed) host.restart(openPage = "settings") else showSection(Section.USERS, focusList = true) }
+							.onFailure { host.toast(it.message ?: "Couldn't load from Li'Server") }
+					}
+				}
+				.setNegativeButton("Keep this TV's") { _, _ ->
+					prefs.settingsOnLiServer = true
+					host.lifecycleScope.launch {
+						runCatching { app.lumen.player.util.SettingsSync.push(prefs) }
+							.onSuccess { host.toast("Your settings are saved on Li'Server now") }
+							.onFailure { host.toast(it.message ?: "Couldn't save on Li'Server") }
+						showSection(Section.USERS, focusList = true)
+					}
+				}
+				.setNeutralButton("Cancel", null)
+				.show()
+		}
 	}
 
 	private fun buildLook(b: PanelBuilder) {
@@ -351,6 +450,10 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		b.stepper("Home rows", "Wide cards like the streaming apps, or posters", value = { if (prefs.homeWideCards) "Wide" else "Posters" }) { _, _ ->
 			appearance { prefs.homeWideCards = !prefs.homeWideCards }
 		}
+		b.stepper("Pictures of episodes", "Next up, Continue watching and the other rows: the show's own picture (like Latest TV) or the episode's", value = { if (prefs.homeEpisodeArt == 0) "The show's" else "The episode's" }) { _, _ ->
+			appearance { prefs.homeEpisodeArt = if (prefs.homeEpisodeArt == 0) 1 else 0 }
+		}
+		b.note("Hold OK on a poster on Home to sort a Latest row or move a row up or down.")
 		b.toggle("Continue watching", isOn = { prefs.rowContinue }) { appearance { prefs.rowContinue = it } }
 		b.toggle("Next up", isOn = { prefs.rowNextUp }) { appearance { prefs.rowNextUp = it } }
 		b.toggle("Latest per library", isOn = { prefs.rowLatest }) { appearance { prefs.rowLatest = it } }

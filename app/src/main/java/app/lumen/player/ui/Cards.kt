@@ -117,7 +117,8 @@ class Cards(
 		}
 	}
 
-	fun bind(view: View, item: JfItem, style: CardStyle) {
+	/** [showArt]: an episode on a landscape card shows its show's picture instead of its own (Home's choice). */
+	fun bind(view: View, item: JfItem, style: CardStyle, showArt: Boolean = false) {
 		val (width, _) = cardSize(style)
 		val image = view.findViewById<ImageView>(R.id.card_image)
 		val fallback = view.findViewById<TextView>(R.id.card_fallback)
@@ -126,8 +127,11 @@ class Cards(
 		val progress = view.findViewById<ProgressBar>(R.id.card_progress)
 
 		fallback.text = item.seriesName?.takeIf { item.type == "Episode" } ?: item.name
-		val url = if (style == CardStyle.POSTER) api.posterUrl(session, item, width.coerceAtMost(500))
-		else api.thumbUrl(session, item, width.coerceAtMost(720))
+		val url = when {
+			style == CardStyle.POSTER -> api.posterUrl(session, item, width.coerceAtMost(500))
+			showArt -> api.showThumbUrl(session, item, width.coerceAtMost(720))
+			else -> api.thumbUrl(session, item, width.coerceAtMost(720))
+		}
 		Images.load(image, url)
 
 		view.findViewById<TextView>(R.id.card_title).text = titleFor(item, style)

@@ -63,6 +63,8 @@ data class JfItem(
 	val dateCreated: String? = null,
 	/** "Virtual" for an episode the server knows about but has no file for (yet). */
 	val locationType: String? = null,
+	/** Episodes: their show's 16:9 picture (Thumb). */
+	val seriesThumbTag: String? = null,
 ) {
 	val runtimeMs: Long get() = runtimeTicks / 10_000L
 	val isFolderLike: Boolean get() = type in setOf("Series", "Season", "BoxSet", "Folder", "CollectionFolder", "UserView", "Playlist")
@@ -110,6 +112,7 @@ data class JfItem(
 				parentLogoItemId = json.str("ParentLogoItemId"),
 				parentLogoTag = json.str("ParentLogoImageTag"),
 				seriesPrimaryTag = json.str("SeriesPrimaryImageTag"),
+				seriesThumbTag = json.str("SeriesThumbImageTag"),
 				userData = user?.let {
 					UserData(
 						positionTicks = it.optLong("PlaybackPositionTicks", 0L),

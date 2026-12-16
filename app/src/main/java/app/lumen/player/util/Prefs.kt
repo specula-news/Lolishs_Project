@@ -403,6 +403,133 @@ class Prefs(context: Context) {
 		get() = bool("row_favorites", true)
 		set(value) = putBool("row_favorites", value)
 
+	/** Episodes on Home's wide cards: 0 = their show's picture (like Latest TV), 1 = the episode's own picture. */
+	var homeEpisodeArt: Int
+		get() = int("home_episode_art", 0)
+		set(value) = putInt("home_episode_art", value)
+
+	/** Order of a Home row's items (hold OK on a poster › Sort this row): a key of HomePage.SORTS. */
+	fun homeRowSort(rowKey: String): String = str(profileKey("home_sort:$rowKey")) ?: "added"
+	fun setHomeRowSort(rowKey: String, sort: String) = putStr(profileKey("home_sort:$rowKey"), sort)
+
+	/** Home rows in your order (hold OK on a poster › Move this row up / down). Empty = the usual order. */
+	var homeRowOrder: List<String>
+		get() = str(profileKey("home_row_order"))?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+		set(value) = putStr(profileKey("home_row_order"), value.joinToString("\n"))
+
+	// Where your settings are kept (per user): on this TV only, or also on Li'Server -------------------
+
+	/** true: this user's settings are saved on Li'Server (their Li'Server account) and follow them to other TVs. */
+	var settingsOnLiServer: Boolean
+		get() = bool(profileKey("sync_on_liserver"), false)
+		set(value) = putBool(profileKey("sync_on_liserver"), value)
+
+	/** "saved" time (Li'Server's clock, seconds) of the copy on Li'Server this TV last sent or took. */
+	var syncKnownSaved: Long
+		get() = sp.getLong(profileKey("sync_known_saved"), 0L)
+		set(value) = sp.edit { putLong(profileKey("sync_known_saved"), value) }
+
+	/** When a setting was last changed on this TV and not sent yet (0 = nothing waiting). */
+	var syncPendingSince: Long
+		get() = sp.getLong(profileKey("sync_pending_since"), 0L)
+		set(value) = sp.edit { putLong(profileKey("sync_pending_since"), value) }
+
+	/** True for a key that belongs to the settings kept on Li'Server (never sign-ins, keys or this TV's own things). */
+	fun isSyncedKey(key: String): Boolean {
+		val at = key.lastIndexOf('@')
+		if (at < 0) return isTvSyncKey(key)
+		return key.substring(at + 1) == str("user_id") && isMeSyncKey(key.substring(0, at))
+	}
+
+	/** This user's settings as JSON: "tv" = settings of the TV that you set, "me" = your own (per user) ones. */
+	fun exportSynced(): JSONObject {
+		val tv = JSONObject()
+		val me = JSONObject()
+		val uid = str("user_id")
+		sp.all.forEach { (key, value) ->
+			if (value == null || !isSyncedKey(key)) return@forEach
+			val at = key.lastIndexOf('@')
+			val encoded = encodeValue(value) ?: return@forEach
+			if (at < 0) tv.put(key, encoded) else if (uid != null) me.put(key.substring(0, at), encoded)
+		}
+		return JSONObject().put("v", 1).put("tv", tv).put("me", me)
+	}
+
+	/** Replaces this user's settings with [o] (from [exportSynced]). Returns false when nothing changed. */
+	@Suppress("UNCHECKED_CAST")
+	fun importSynced(o: JSONObject): Boolean {
+		val uid = str("user_id")
+		val wanted = linkedMapOf<String, Any>()
+		o.optJSONObject("tv")?.let { tv ->
+			tv.keys().forEach { key -> if (isTvSyncKey(key)) decodeValue(tv.opt(key))?.let { wanted[key] = it } }
+		}
+		if (uid != null) o.optJSONObject("me")?.let { me ->
+			me.keys().forEach { key -> if (isMeSyncKey(key)) decodeValue(me.opt(key))?.let { wanted["$key@$uid"] = it } }
+		}
+		val current = sp.all.filter { (key, value) -> value != null && isSyncedKey(key) }
+		if (current == wanted) return false
+		sp.edit(commit = true) {
+			current.keys.filter { it !in wanted }.forEach { remove(it) }
+			wanted.forEach { (key, value) ->
+				when (value) {
+					is Boolean -> putBoolean(key, value)
+					is Int -> putInt(key, value)
+					is Long -> putLong(key, value)
+					is Float -> putFloat(key, value)
+					is String -> putString(key, value)
+					is Set<*> -> putStringSet(key, value as Set<String>)
+				}
+			}
+		}
+		return true
+	}
+
+	/** Calls [onChange] for every change of a synced setting (the listener is kept until [stopSyncListener]). */
+	fun startSyncListener(onChange: (String) -> Unit) {
+		stopSyncListener()
+		val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+			if (key != null && isSyncedKey(key)) onChange(key)
+		}
+		syncListener = listener
+		sp.registerOnSharedPreferenceChangeListener(listener)
+	}
+
+	fun stopSyncListener() {
+		syncListener?.let { sp.unregisterOnSharedPreferenceChangeListener(it) }
+		syncListener = null
+	}
+
+	private var syncListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+	private fun isTvSyncKey(key: String): Boolean =
+		key in SYNC_TV_KEYS || ((key.startsWith("ui_") || key.startsWith("row_")) && key !in SYNC_NEVER)
+
+	private fun isMeSyncKey(base: String): Boolean =
+		base in SYNC_ME_KEYS || SYNC_ME_PREFIXES.any { base.startsWith(it) }
+
+	private fun encodeValue(value: Any): JSONObject? = when (value) {
+		is Boolean -> JSONObject().put("b", value)
+		is Int -> JSONObject().put("i", value)
+		is Long -> JSONObject().put("l", value)
+		is Float -> JSONObject().put("f", value.toDouble())
+		is String -> JSONObject().put("s", value)
+		is Set<*> -> JSONObject().put("set", org.json.JSONArray(value.filterIsInstance<String>().sorted()))
+		else -> null
+	}
+
+	private fun decodeValue(raw: Any?): Any? {
+		val o = raw as? JSONObject ?: return null
+		return when {
+			o.has("b") -> o.optBoolean("b")
+			o.has("i") -> o.optInt("i")
+			o.has("l") -> o.optLong("l")
+			o.has("f") -> o.optDouble("f").toFloat()
+			o.has("s") -> o.optString("s")
+			o.has("set") -> o.optJSONArray("set")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet<String>()
+			else -> null
+		}
+	}
+
 	// Jellyfin server ---------------------------------------------------------------------------
 
 	var serverUrl: String?
@@ -675,6 +802,21 @@ class Prefs(context: Context) {
 		runCatching { JSONObject(sp.getString(key, null) ?: "{}") }.getOrDefault(JSONObject())
 
 	companion object {
+		/** Settings of the TV that travel with your settings (plus every "ui_…" and "row_…" one). */
+		private val SYNC_TV_KEYS = setOf(
+			"autoplay_next", "seek_step", "remember_delays", "show_stats",
+			"sub_scale", "sub_bottom", "sub_style", "sub_color", "sub_mode", "sub_lang", "audio_lang", "sub_download_lang", "player_picture_mode",
+			"live_source", "live_m3u", "live_epg", "live_playlists", "live_defaults_v", "live_guide_hours", "live_player", "live_resume",
+			"live_group", "live_favorites", "liserver_use_website", "liserver_zoom", "home_episode_art",
+		)
+		/** "ui_…" keys that stay on this TV. */
+		private val SYNC_NEVER = setOf("ui_mini_collapsed")
+		/** Your own (per user) settings that travel. Sign-ins, keys, servers and this TV's player choices never do. */
+		private val SYNC_ME_KEYS = setOf(
+			"ui_theme", "ui_nav_position_v3", "nav_order", "nav_hidden", "nav_icons", "nav_names",
+			"tracked_series", "untracked_series", "live_playlists", "home_row_order",
+		)
+		private val SYNC_ME_PREFIXES = listOf("lib_sort:", "lib_filter:", "home_sort:")
 		private val SHARED_LISERVER_KEYS = listOf("liserver_user", "liserver_pass", "liserver_cookies", "liserver_csrf", "liserver_auto_login")
 		const val DEFAULT_SERVER = "http://lolish.no-ip.com:8096"
 		const val DEFAULT_LISERVER = "https://lolish.no-ip.com:5000/"

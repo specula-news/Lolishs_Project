@@ -181,6 +181,13 @@ class MainActivity : BaseActivity() {
 
 		refreshProfile()
 		handler.postDelayed({ if (!isFinishing) updates.check(manual = false) }, 4_000L)
+		// Settings kept on Li'Server: take over a newer copy saved from another TV (Settings › Users › Your settings).
+		app.lumen.player.util.SettingsSync.start(this, prefs) {
+			if (!isFinishing && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+				android.widget.Toast.makeText(applicationContext, "Your settings from Li'Server are on this TV now", android.widget.Toast.LENGTH_LONG).show()
+				restart(openPage = selectedNav?.key)
+			}
+		}
 
 		onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
 			override fun handleOnBackPressed() {
@@ -852,7 +859,8 @@ class MainActivity : BaseActivity() {
 	 * Hold OK on a movie, show or episode: play it, details, favorite, watched, tracking, and a
 	 * Li'Server search when it isn't on the server (an upcoming episode with no file yet).
 	 */
-	fun showItemMenu(item: JfItem) {
+	/** Hold OK on a card. [extra]: the page's own choices for the card's row (Home: sort / move the row). */
+	fun showItemMenu(item: JfItem, extra: List<Pair<String, () -> Unit>> = emptyList()) {
 		val options = mutableListOf<Pair<String, () -> Unit>>()
 		val missing = item.locationType == "Virtual"
 		if (!missing) {
@@ -885,6 +893,7 @@ class MainActivity : BaseActivity() {
 			}
 		}
 		if (missing) options += "Search on Li'Server" to { searchTorrents(torrentQuery(item)) }
+		options += extra
 		android.app.AlertDialog.Builder(this)
 			.setTitle(if (item.type == "Episode") listOfNotNull(item.seriesName, item.episodeCode).joinToString("  ·  ").ifBlank { item.name } else item.name)
 			.setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }

@@ -98,6 +98,9 @@ data class LiDiscover(
 	val code: String? = null,
 )
 
+/** An app's settings kept on Li'Server for the signed-in user ([settings] null: none saved yet). */
+data class LiAppSettings(val settings: JSONObject?, val saved: Long, val device: String)
+
 /** Where a download will be saved, worked out the same way as the website's download dialog. */
 data class LiPlan(
 	val base: String,
@@ -309,6 +312,31 @@ class LiServerApi(private val prefs: Prefs) {
 			val folder = showDir.replace('\\', '/').trimEnd('/').substringAfterLast('/')
 			call("POST", "/api/shows/mode", body = JSONObject().put("mode", "auto").put("folders", JSONArray().put(folder)))
 			"New episodes download by themselves (update Li'Server to also get the older ones)"
+		}
+	}
+
+	/** This app's settings saved on Li'Server for the signed-in Li'Server user. */
+	suspend fun appSettings(app: String): LiAppSettings = settingsCall {
+		val json = call("GET", "/api/appsettings/$app") as? JSONObject
+			?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
+		LiAppSettings(json.optJSONObject("settings"), json.optLong("saved", 0L), json.optString("device"))
+	}
+
+	/** Saves this app's settings on Li'Server for the signed-in user; returns Li'Server's "saved" time. */
+	suspend fun saveAppSettings(app: String, settings: JSONObject, device: String): Long = settingsCall {
+		val json = call("PUT", "/api/appsettings/$app", body = JSONObject().put("settings", settings).put("device", device)) as? JSONObject
+		json?.optLong("saved", 0L) ?: 0L
+	}
+
+	/** An older Li'Server has no place for settings: say so instead of "not found". */
+	private inline fun <T> settingsCall(block: () -> T): T = try {
+		block()
+	} catch (e: LiServerException) {
+		throw when {
+			e.code == 404 || e.code == 405 || e.error == "Forbidden" ->
+				LiServerException(e.code, "Old", "Update Li'Server to save settings there")
+			e.needsLogin -> LiServerException(e.code, e.error, "Sign in to Li'Server first (Settings › Li'Server)")
+			else -> e
 		}
 	}
 

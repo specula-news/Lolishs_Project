@@ -397,6 +397,18 @@ class JellyfinApi(private val prefs: Prefs) {
 		else -> imageUrl(session, item.id, "Primary", item.primaryTag, maxWidth)
 	}
 
+	/**
+	 * 16:9 picture of the show an episode belongs to (the show's own Thumb, else its backdrop), the same
+	 * picture Latest TV shows for it. Other items: [thumbUrl].
+	 */
+	fun showThumbUrl(session: Session, item: JfItem, maxWidth: Int): String? = when {
+		item.type != "Episode" && item.type != "Season" -> thumbUrl(session, item, maxWidth)
+		item.seriesThumbTag != null && item.seriesId != null -> imageUrl(session, item.seriesId, "Thumb", item.seriesThumbTag, maxWidth)
+		item.parentThumbTag != null -> imageUrl(session, item.parentThumbItemId, "Thumb", item.parentThumbTag, maxWidth)
+		item.parentBackdropTags.isNotEmpty() -> imageUrl(session, item.parentBackdropItemId, "Backdrop", item.parentBackdropTags.first(), maxWidth, 0)
+		else -> thumbUrl(session, item, maxWidth)
+	}
+
 	fun backdropUrl(session: Session, item: JfItem, maxWidth: Int = 1920): String? = when {
 		item.backdropTags.isNotEmpty() -> imageUrl(session, item.id, "Backdrop", item.backdropTags.first(), maxWidth, 0)
 		item.parentBackdropTags.isNotEmpty() -> imageUrl(session, item.parentBackdropItemId, "Backdrop", item.parentBackdropTags.first(), maxWidth, 0)

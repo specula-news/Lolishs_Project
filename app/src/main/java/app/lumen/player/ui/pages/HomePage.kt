@@ -34,9 +34,19 @@ class HomePage(host: MainActivity) : Page(host) {
 		const val TURN_MS = 10_000L
 		/** Library kinds with a "Latest" row on Home. */
 		val HOME_TYPES = setOf("movies", "tvshows", "mixed", "homevideos", null)
+		/** Orders for a Latest row (hold OK on a poster › Sort this row): the newest titles, shown in this order. */
+		val SORTS = listOf(
+			"added" to "Newest added first",
+			"oldest" to "Oldest added first",
+			"released" to "Newest release first",
+			"name" to "Name A–Z",
+			"rating" to "Highest rated first",
+			"unwatched" to "Unwatched first",
+		)
 	}
 
-	private data class RowData(val key: String, val title: String, val style: CardStyle, val items: List<JfItem>)
+	/** [showArt]: episodes on wide cards show their show's picture (Settings › Home › Pictures of episodes). */
+	private data class RowData(val key: String, val title: String, val style: CardStyle, val items: List<JfItem>, val showArt: Boolean = false)
 
 	private val scroll = app.lumen.player.ui.TvScrollView(host).apply {
 		isFillViewport = true
@@ -164,21 +174,91 @@ class HomePage(host: MainActivity) : Page(host) {
 		}
 		val latest = libraries.map { library ->
 			async {
-				val items = if (prefs.rowLatest) runCatching { api.latest(session, library.id) }.getOrDefault(emptyList()) else emptyList()
-				RowData("latest:${library.id}", "Latest ${library.name}", if (prefs.homeWideCards) CardStyle.THUMB else CardStyle.POSTER, items)
+				val key = "latest:${library.id}"
+				val items = if (prefs.rowLatest) runCatching { sorted(api.latest(session, library.id), prefs.homeRowSort(key)) }.getOrDefault(emptyList()) else emptyList()
+				RowData(key, "Latest ${library.name}", if (prefs.homeWideCards) CardStyle.THUMB else CardStyle.POSTER, items)
 			}
 		}
 		val wide = prefs.homeWideCards
 		fun style(default: CardStyle) = if (wide) CardStyle.THUMB else default
 		val forYou = newEpisodesForYou(played.await(), fresh.await())
-		buildList {
+		val showArt = prefs.homeEpisodeArt == 0
+		ordered(buildList {
 			add(RowData("foryou", "New episodes for you", CardStyle.THUMB, forYou))
 			add(RowData("resume", "Continue watching", CardStyle.THUMB, resume.await().take(24)))
 			add(RowData("nextup", "Next up", CardStyle.THUMB, nextUp.await().take(24)))
 			latest.forEach { add(it.await()) }
 			add(RowData("upcoming", "Upcoming", CardStyle.THUMB, upcoming.await().take(24)))
 			add(RowData("favorites", "Favorites", style(CardStyle.POSTER), favorites.await().take(24)))
-		}.filter { it.items.isNotEmpty() }
+		}.map { it.copy(showArt = showArt) }).filter { it.items.isNotEmpty() }
+	}
+
+	/** A Latest row's titles (newest added, as Jellyfin gives them) in the order you picked for the row. */
+	private fun sorted(items: List<JfItem>, sort: String): List<JfItem> = when (sort) {
+		"oldest" -> items.reversed()
+		"released" -> items.sortedByDescending { it.premiereDate ?: it.year?.let { y -> "%04d".format(y) } ?: "" }
+		"name" -> items.sortedBy { it.name.lowercase().removePrefix("the ").removePrefix("a ") }
+		"rating" -> items.sortedByDescending { it.communityRating ?: 0.0 }
+		"unwatched" -> items.sortedBy { watched(it) }
+		else -> items
+	}
+
+	private fun watched(item: JfItem): Boolean =
+		if (item.type == "Series" || item.type == "Season") (item.userData?.unplayedCount ?: 0) == 0 && item.userData?.played == true
+		else item.userData?.played == true
+
+	/** The rows in your order (Move this row up / down); rows you never moved stay next to their usual neighbours. */
+	private fun ordered(rows: List<RowData>): List<RowData> {
+		val saved = host.prefs.homeRowOrder
+		if (saved.isEmpty()) return rows
+		val result = rows.filter { it.key in saved }.sortedBy { saved.indexOf(it.key) }.toMutableList()
+		rows.forEachIndexed { i, row ->
+			if (row.key in saved) return@forEachIndexed
+			val before = rows.subList(0, i).lastOrNull { r -> result.any { it.key == r.key } }
+			val at = if (before == null) 0 else result.indexOfFirst { it.key == before.key } + 1
+			result.add(at, row)
+		}
+		return result
+	}
+
+	/** Moves a row one place up (-1) or down (+1) among the rows on Home, and remembers it. */
+	private fun moveRow(key: String, by: Int) {
+		val shown = rowStrips.keys.toMutableList()
+		val i = shown.indexOf(key)
+		val j = i + by
+		if (i < 0 || j !in shown.indices) return
+		java.util.Collections.swap(shown, i, j)
+		host.prefs.homeRowOrder = shown + host.prefs.homeRowOrder.filter { it !in shown }
+		load(initial = false)
+	}
+
+	/** Hold OK on a poster: Sort this row (Latest rows), Move this row up / down. */
+	private fun rowActions(rowKey: String): List<Pair<String, () -> Unit>> {
+		val actions = mutableListOf<Pair<String, () -> Unit>>()
+		if (rowKey.startsWith("latest:")) {
+			val now = host.prefs.homeRowSort(rowKey)
+			val label = SORTS.firstOrNull { it.first == now }?.second ?: SORTS.first().second
+			actions += "Sort this row ($label)" to { chooseSort(rowKey) }
+		}
+		val shown = rowStrips.keys.toList()
+		val index = shown.indexOf(rowKey)
+		if (index > 0) actions += "Move this row up" to { moveRow(rowKey, -1) }
+		if (index in 0 until shown.size - 1) actions += "Move this row down" to { moveRow(rowKey, 1) }
+		return actions
+	}
+
+	private fun chooseSort(rowKey: String) {
+		val now = host.prefs.homeRowSort(rowKey)
+		val checked = SORTS.indexOfFirst { it.first == now }.coerceAtLeast(0)
+		android.app.AlertDialog.Builder(host)
+			.setTitle("Show this row's titles")
+			.setSingleChoiceItems(SORTS.map { it.second }.toTypedArray(), checked) { dialog, which ->
+				dialog.dismiss()
+				host.prefs.setHomeRowSort(rowKey, SORTS[which].first)
+				load(initial = false)
+			}
+			.setNegativeButton("Close", null)
+			.show()
 	}
 
 	/**
@@ -243,11 +323,11 @@ class HomePage(host: MainActivity) : Page(host) {
 			val (rowView, strip) = host.cards.row(row.title, row.items.size)
 			row.items.forEach { item ->
 				val card = host.cards.create(strip, row.style)
-				host.cards.bind(card, item, row.style)
+				host.cards.bind(card, item, row.style, row.showArt)
 				card.tag = "${row.key}|${item.id}"
 				card.setOnClickListener { host.openItem(item) }
 				card.setOnLongClickListener {
-					host.showItemMenu(item)
+					host.showItemMenu(item, rowActions(row.key))
 					true
 				}
 				val frame = card.findViewById<FrameLayout>(R.id.card_frame)
@@ -280,7 +360,7 @@ class HomePage(host: MainActivity) : Page(host) {
 		data.forEach { row ->
 			val strip = rowStrips[row.key]?.first ?: return@forEach
 			row.items.forEachIndexed { index, item ->
-				strip.getChildAt(index)?.let { host.cards.bind(it, item, row.style) }
+				strip.getChildAt(index)?.let { host.cards.bind(it, item, row.style, row.showArt) }
 			}
 			rowStrips[row.key] = strip to row.items
 		}
