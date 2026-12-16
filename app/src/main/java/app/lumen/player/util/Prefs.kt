@@ -63,6 +63,16 @@ class Prefs(context: Context) {
 		get() = bool("vlc_passthrough", true)
 		set(value) = putBool("vlc_passthrough", value)
 
+	/** VLC (original file) sound offset on this TV, in ms; negative = sound earlier. */
+	var vlcAudioOffsetMs: Int
+		get() = int("vlc_audio_offset", -275)
+		set(value) = putInt("vlc_audio_offset", value)
+
+	/** Sound formats whose passthrough failed with ExoPlayer on this TV: decoded to PCM instead. */
+	var exoNoPassthrough: Set<String>
+		get() = str("exo_no_passthrough").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+		set(value) = putStr("exo_no_passthrough", value.joinToString(","))
+
 	var seekStepSec: Int
 		get() = int("seek_step", 10)
 		set(value) = putInt("seek_step", value)

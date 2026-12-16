@@ -15,12 +15,19 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import app.lumen.player.R
+import app.lumen.player.engine.AudioRules
+import app.lumen.player.engine.DelayHolder
+import app.lumen.player.engine.LumenRenderersFactory
 import app.lumen.player.jellyfin.JfItem
 import app.lumen.player.util.Ui
 import kotlinx.coroutines.CancellationException
@@ -358,6 +365,24 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		}
 	}
 
+	/**
+	 * The preview's player never holds the TV's Dolby/DTS ("passthrough") output: without sound it
+	 * has no audio at all, with sound it decodes to PCM. Otherwise the real player, started right
+	 * after, could find that output still taken and fail with "audio track init failed".
+	 */
+	@OptIn(UnstableApi::class)
+	private fun previewPlayer(sound: Boolean): ExoPlayer {
+		val renderers = LumenRenderersFactory(host, DelayHolder(), DelayHolder(), AudioRules().apply { pcmOnly = true })
+			.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+		val exo = ExoPlayer.Builder(host, renderers).build()
+		if (!sound) {
+			exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+				.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+				.build()
+		}
+		return exo
+	}
+
 	fun stop() {
 		hideInfo()
 		handler.removeCallbacks(begin)
@@ -451,7 +476,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		}
 		countdown.visibility = View.GONE
 		surface = view
-		val exo = ExoPlayer.Builder(host).build()
+		val exo = previewPlayer(host.prefs.previewSound)
 		player = exo
 		playing = playable
 		exo.setVideoTextureView(view)

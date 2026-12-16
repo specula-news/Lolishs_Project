@@ -23,6 +23,7 @@ import app.lumen.player.ui.MainActivity
 import app.lumen.player.ui.PanelBuilder
 import app.lumen.player.ui.TvScrollView
 import app.lumen.player.util.AppManager
+import app.lumen.player.util.Formatters
 import app.lumen.player.util.ManagedApp
 import app.lumen.player.util.Prefs
 import app.lumen.player.util.Release
@@ -540,6 +541,17 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		b.header("Sound and other apps")
 		b.toggle("VLC passthrough", "Dolby / DTS bitstream to the receiver with VLC", isOn = { prefs.vlcPassthrough }) {
 			prefs.vlcPassthrough = it
+		}
+		b.stepper("VLC sound offset", "VLC · Direct on this TV, every video (negative = sound earlier)",
+			value = { Formatters.delay(prefs.vlcAudioOffsetMs.toLong()) }) { d, repeat ->
+			prefs.vlcAudioOffsetMs = (prefs.vlcAudioOffsetMs + d * (if (repeat > 6) 100 else 25)).coerceIn(-2000, 2000)
+		}
+		if (prefs.exoNoPassthrough.isNotEmpty()) {
+			b.action("ExoPlayer decodes: " + prefs.exoNoPassthrough.joinToString { it.substringAfter('/').uppercase() },
+				"Their passthrough failed on this TV, so they play as PCM. OK: try passthrough again") {
+				prefs.exoNoPassthrough = emptySet()
+				host.toast("ExoPlayer will try passthrough again")
+			}
 		}
 		b.stepper("External-player engine", "When another app (e.g. Jellyfin) opens a video here", value = { prefs.engineMode.label }) { d, _ ->
 			val values = Prefs.EngineMode.entries

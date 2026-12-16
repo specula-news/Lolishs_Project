@@ -5,6 +5,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ForwardingRenderer
@@ -43,13 +45,41 @@ class DelayedTextRenderer(renderer: Renderer, private val delay: DelayHolder) : 
 	}
 }
 
+/**
+ * How the sound may leave the app. Passthrough (Dolby/DTS sent undecoded) needs the TV's one
+ * "compressed" audio output; when that can't be opened, decoding to PCM always works.
+ */
+class AudioRules {
+	/** Decode everything to PCM (no passthrough). */
+	@Volatile
+	var pcmOnly = false
+
+	/** Formats (MIME types) whose passthrough failed on this TV: always decoded. */
+	@Volatile
+	var noPassthrough: Set<String> = emptySet()
+
+	fun allowsPassthrough(mime: String?): Boolean = !pcmOnly && (mime == null || mime !in noPassthrough)
+}
+
 @OptIn(UnstableApi::class)
-class DelayedAudioSink(sink: AudioSink, private val delay: DelayHolder) : ForwardingAudioSink(sink) {
+class DelayedAudioSink(
+	sink: AudioSink,
+	private val delay: DelayHolder,
+	private val rules: AudioRules = AudioRules(),
+) : ForwardingAudioSink(sink) {
 	override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
 		val position = super.getCurrentPositionUs(sourceEnded)
 		if (position == AudioSink.CURRENT_POSITION_NOT_SET) return position
 		return (position + delay.us).coerceAtLeast(0L)
 	}
+
+	private fun refused(format: Format): Boolean =
+		format.sampleMimeType != MimeTypes.AUDIO_RAW && !rules.allowsPassthrough(format.sampleMimeType)
+
+	override fun supportsFormat(format: Format): Boolean = !refused(format) && super.supportsFormat(format)
+
+	override fun getFormatSupport(format: Format): Int =
+		if (refused(format)) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
 }
 
 /** Default renderers + FFmpeg extension, with delayed text renderers and audio sink. */
@@ -58,6 +88,7 @@ class LumenRenderersFactory(
 	context: Context,
 	private val subtitleDelay: DelayHolder,
 	private val audioDelay: DelayHolder,
+	private val audioRules: AudioRules = AudioRules(),
 ) : DefaultRenderersFactory(context) {
 
 	override fun buildTextRenderers(
@@ -80,7 +111,7 @@ class LumenRenderersFactory(
 		enableAudioOutputPlaybackParams: Boolean,
 	): AudioSink? {
 		val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams) ?: return null
-		return DelayedAudioSink(sink, audioDelay)
+		return DelayedAudioSink(sink, audioDelay, audioRules)
 	}
 }
 

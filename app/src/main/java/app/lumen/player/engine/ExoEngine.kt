@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.ViewGroup
@@ -28,6 +30,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -62,6 +65,10 @@ class ExoEngine(
 
 	private val subtitleDelay = DelayHolder()
 	private val audioDelay = DelayHolder()
+	private val audioRules = AudioRules().apply { noPassthrough = prefs.exoNoPassthrough }
+	private val main = Handler(Looper.getMainLooper())
+	/** Sound that couldn't start: 1 = tried again as it was, 2 = tried again decoded to PCM. */
+	private var audioRetries = 0
 	private val assHandler: AssHandler? = if (prefs.useLibass) AssHandler(AssRenderType.OVERLAY_OPEN_GL) else null
 	private val trackSelector = DefaultTrackSelector(context)
 	private val player: ExoPlayer
@@ -96,7 +103,7 @@ class ExoEngine(
 			DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 		}
 
-		val defaultRenderers = LumenRenderersFactory(context, subtitleDelay, audioDelay).apply {
+		val defaultRenderers = LumenRenderersFactory(context, subtitleDelay, audioDelay, audioRules).apply {
 			// Hardware/MediaCodec first (keeps passthrough + HDR), FFmpeg when MediaCodec can't decode.
 			setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 			setEnableDecoderFallback(true)
@@ -420,6 +427,7 @@ class ExoEngine(
 	}
 
 	override fun release() {
+		main.removeCallbacksAndMessages(null)
 		player.release()
 		playerView?.player = null
 		runCatching { assHandler?.release() }
@@ -443,6 +451,7 @@ class ExoEngine(
 
 		override fun onPlayerError(error: PlaybackException) {
 			Log.e("ExoEngine", "Playback error ${error.errorCodeName}", error)
+			if (error.errorCode in AUDIO_ERRORS && audioRetries < 2 && retryAudio(error)) return
 			val canFallback = error.errorCode in FALLBACK_ERRORS
 			listener?.onEngineError(describeError(error), canFallback)
 		}
@@ -474,6 +483,37 @@ class ExoEngine(
 		}
 	}
 
+	/**
+	 * The TV's audio output couldn't be opened (often: another player still held the "compressed"
+	 * Dolby/DTS output a moment ago). First try once more as it was, then decode the sound to PCM
+	 * (no passthrough, no tunneling) and remember that for this format on this TV. Only after that
+	 * does the player move on to VLC.
+	 */
+	private fun retryAudio(error: PlaybackException): Boolean {
+		audioRetries++
+		val position = player.currentPosition.coerceAtLeast(0L)
+		val mime = (error.cause as? AudioSink.InitializationException)?.format?.sampleMimeType
+			?: (error.cause as? AudioSink.WriteException)?.format?.sampleMimeType
+			?: player.audioFormat?.sampleMimeType
+		if (audioRetries == 2) {
+			audioRules.pcmOnly = true
+			trackSelector.setParameters(trackSelector.buildUponParameters().setTunnelingEnabled(false))
+			if (mime != null && mime != MimeTypes.AUDIO_RAW) {
+				audioRules.noPassthrough = audioRules.noPassthrough + mime
+				prefs.exoNoPassthrough = audioRules.noPassthrough
+			}
+		}
+		Log.w("ExoEngine", "Audio output failed ($mime), retry $audioRetries" + if (audioRetries == 2) " decoded to PCM" else "")
+		main.postDelayed({
+			runCatching {
+				player.seekTo(position)
+				player.prepare()
+				player.playWhenReady = true
+			}
+		}, if (audioRetries == 1) 900L else 300L)
+		return true
+	}
+
 	private fun checkFrameRate() {
 		val fps = player.videoFormat?.frameRate ?: return
 		if (fps > 0f && fps != lastFrameRate) {
@@ -495,6 +535,10 @@ class ExoEngine(
 	}
 
 	private companion object {
+		val AUDIO_ERRORS = setOf(
+			PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+			PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+		)
 		val FALLBACK_ERRORS = setOf(
 			PlaybackException.ERROR_CODE_UNSPECIFIED,
 			PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,

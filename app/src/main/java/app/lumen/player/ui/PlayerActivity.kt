@@ -1044,9 +1044,16 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		applySyncAndSpeed(newEngine)
 	}
 
+	/**
+	 * The audio delay the engine gets: yours for this video, plus this TV's VLC offset when VLC plays
+	 * the original file (Settings › Player › VLC sound offset, -0.275 s unless changed).
+	 */
+	private fun engineAudioDelayMs(): Long =
+		audioDelayMs + if (engineKind == EngineKind.VLC && !mode.isTranscode) prefs.vlcAudioOffsetMs.toLong() else 0L
+
 	private fun applySyncAndSpeed(target: PlayerEngine) {
 		target.setSubtitleDelay(subtitleDelayMs)
-		target.setAudioDelay(audioDelayMs)
+		target.setAudioDelay(engineAudioDelayMs())
 		if (speed != 1f) target.setSpeed(speed)
 	}
 
@@ -1725,10 +1732,15 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		}
 		setControlsFocusable(false)
 		buildPanel(type)
+		// Always ends fully on screen, also when it opens while it was still sliding away.
+		panel.animate().cancel()
 		if (panel.visibility != View.VISIBLE) {
 			panel.visibility = View.VISIBLE
 			panel.translationX = resources.getDimension(R.dimen.panel_width)
-			panel.animate().translationX(0f).setDuration(220L).start()
+		}
+		panel.bringToFront()
+		if (panel.translationX != 0f) {
+			panel.animate().translationX(0f).setDuration(220L).withEndAction { if (panelType != null) panel.translationX = 0f }.start()
 		}
 		panelScroll.scrollTo(0, 0)
 		panelBuilder.initialFocus()?.requestFocus()
@@ -1737,6 +1749,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	private fun closePanel(showBars: Boolean = true) {
 		val type = panelType ?: return
 		panelType = null
+		panel.animate().cancel()
 		panel.animate().translationX(resources.getDimension(R.dimen.panel_width)).setDuration(200L).withEndAction {
 			if (panelType == null) panel.visibility = View.GONE
 		}.start()
@@ -1899,7 +1912,9 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 					refreshPanel(0L)
 				}
 				b.note("Use ◀ ▶ to adjust in 50 ms steps; hold for bigger steps. Positive values make subtitles or audio come later." +
-					if (prefs.rememberDelays) " Offsets are remembered for this video." else "")
+					(if (prefs.rememberDelays) " Offsets are remembered for this video." else "") +
+					(if (engineKind == EngineKind.VLC && !mode.isTranscode && prefs.vlcAudioOffsetMs != 0)
+						" VLC on this TV also moves the sound by ${Formatters.delay(prefs.vlcAudioOffsetMs.toLong())} (Settings › Player)." else ""))
 			}
 
 			PanelType.PLAYER -> {
@@ -2013,7 +2028,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 	private fun setAudioDelay(ms: Long) {
 		audioDelayMs = ms.coerceIn(-10_000L, 10_000L)
-		engine?.setAudioDelay(audioDelayMs)
+		engine?.setAudioDelay(engineAudioDelayMs())
 	}
 
 	private fun saveDelays() {
