@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android backups and device-to-device moves (Android 12+): everything except the passwords of network shares. -->
+<data-extraction-rules>
+	<cloud-backup>
+		<exclude domain="sharedpref" path="files_secret.xml" />
+	</cloud-backup>
+	<device-transfer>
+		<exclude domain="sharedpref" path="files_secret.xml" />
+	</device-transfer>
+</data-extraction-rules>

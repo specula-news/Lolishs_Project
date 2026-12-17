@@ -350,6 +350,8 @@ class MainActivity : BaseActivity() {
 		}
 		specs += NavSpec("favorites", R.drawable.ic_favorite, "Favorites", factory = { FavoritesPage(this) })
 		specs += NavSpec("upcoming", R.drawable.ic_event, "Upcoming Shows", factory = { UpcomingPage(this) })
+		specs += NavSpec("files", R.drawable.ic_folder, "Files", subtitle = "This TV, USB and network shares",
+			factory = { app.lumen.player.ui.pages.FilesPage(this) })
 		specs += if (prefs.liServerUseWebsite) {
 			NavSpec("liserver", R.drawable.ic_download, "Li'Server", subtitle = "Website",
 				action = { startActivity(Intent(this, TorrentActivity::class.java)) })
@@ -1350,8 +1352,17 @@ class MainActivity : BaseActivity() {
 		overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
 	}
 
+	/** Files asked for the storage permission: it shows what it can now. */
+	@Deprecated("Deprecated in Java")
+	override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+		@Suppress("DEPRECATION")
+		super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+		if (requestCode == REQUEST_FILES_PERMISSION) (page as? app.lumen.player.ui.pages.FilesPage)?.onPermissionResult()
+	}
+
 	companion object {
 		const val EXTRA_OPEN_PAGE = "open_page"
+		const val REQUEST_FILES_PERMISSION = 4711
 		const val EXTRA_FOCUS_ROW = "focus_row"
 		private val DPAD_KEYS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
 		private val BROWSABLE = setOf("movies", "tvshows", "boxsets", "homevideos", "mixed", "musicvideos", null)

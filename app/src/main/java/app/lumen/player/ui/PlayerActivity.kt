@@ -63,6 +63,9 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		private const val EXTRA_START_MS = "lolish.start_ms"
 		private const val EXTRA_MODE = "lolish.mode"
 		private const val EXTRA_LIVE_INDEX = "lolish.live_index"
+		private const val EXTRA_FILE_INDEX = "lolish.file_index"
+		private const val EXTRA_FILE_RESUME = "lolish.file_resume"
+		private const val EXTRA_FILE_VLC = "lolish.file_vlc"
 		/** Live TV: a stream with no picture (or sound) this long makes way for the channel's next one. */
 		private const val LIVE_NO_PICTURE_MS = 12_000L
 		private val SKIPPABLE = setOf("Intro", "Outro", "Recap", "Preview", "Commercial")
@@ -81,6 +84,16 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		/** Live TV: plays channel [index] of [app.lumen.player.livetv.LiveTv.playQueue]; ▲ ▼ / CH+ CH− change channel. */
 		fun playLive(context: Context, index: Int) {
 			context.startActivity(Intent(context, PlayerActivity::class.java).putExtra(EXTRA_LIVE_INDEX, index))
+		}
+
+		/** Files: plays video [index] of [app.lumen.player.files.FileQueue]; Next goes on through that folder. */
+		fun playFile(context: Context, index: Int, resume: Boolean, vlc: Boolean) {
+			context.startActivity(
+				Intent(context, PlayerActivity::class.java)
+					.putExtra(EXTRA_FILE_INDEX, index)
+					.putExtra(EXTRA_FILE_RESUME, resume)
+					.putExtra(EXTRA_FILE_VLC, vlc)
+			)
 		}
 
 		fun play(context: Context, itemId: String, startMs: Long = -1L, mode: PlayerMode? = null) {
@@ -250,6 +263,20 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			return
 		}
 
+		val fileIndex = intent.getIntExtra(EXTRA_FILE_INDEX, -1)
+		if (fileIndex >= 0) {
+			val queue = app.lumen.player.files.FileQueue.items
+			if (fileIndex !in queue.indices) {
+				finish()
+				return
+			}
+			fileQueue = queue
+			fileForceVlc = intent.getBooleanExtra(EXTRA_FILE_VLC, false)
+			startFile(fileIndex, intent.getBooleanExtra(EXTRA_FILE_RESUME, true))
+			handler.post(ticker)
+			return
+		}
+
 		val itemId = intent.getStringExtra(EXTRA_ITEM_ID)
 		if (itemId != null) {
 			val current = api.session()
@@ -303,7 +330,76 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		if (::request.isInitialized) {
 			updateResult()
 			saveDelays()
+			saveFileResume()
 		}
+	}
+
+	// Files: videos from this TV or a network share -------------------------------------------------------------
+
+	private var fileQueue: List<app.lumen.player.files.FileItem>? = null
+	private var filePos = -1
+	private var fileForceVlc = false
+	private val isFile: Boolean get() = fileQueue != null
+
+	/** Starts video [pos] of the folder (where you stopped it, unless [resume] is false). */
+	private fun startFile(pos: Int, resume: Boolean) {
+		val item = fileQueue?.getOrNull(pos) ?: return
+		filePos = pos
+		val start = if (resume) app.lumen.player.files.FilesStore.resumeMs(this, item.key) else 0L
+		val subsOn = prefs.subtitleMode != 2
+		request = PlayRequest(
+			uri = Uri.parse(item.uri),
+			title = item.name.substringBeforeLast('.'),
+			startPositionMs = start,
+			subtitles = item.subtitles.mapIndexed { i, s ->
+				ExternalSubtitle(Uri.parse(s), name = s.substringAfterLast('/').let { Uri.decode(it) }, language = null, enabled = subsOn && i == 0)
+			},
+			headers = emptyMap(),
+			fileName = item.name,
+			callerPackage = null,
+		)
+		completed = false
+		lastKnownPositionMs = 0L
+		lastKnownDurationMs = 0L
+		subtitleDelayMs = 0L
+		audioDelayMs = 0L
+		if (prefs.rememberDelays) {
+			val (sub, audio) = prefs.delaysFor(request.itemKey)
+			subtitleDelayMs = sub
+			audioDelayMs = audio
+		}
+		titleView.text = request.displayTitle
+		loadingTitle.text = request.displayTitle
+		subtitlesForEngine = request.subtitles
+		val next = fileQueue?.getOrNull(pos + 1)
+		if (next != null) {
+			btnNext.contentDescription = getString(R.string.next_episode) + ":  " + next.name.substringBeforeLast('.')
+			btnNext.visibility = View.VISIBLE
+		} else btnNext.visibility = View.GONE
+		updateResult()
+		val kind = if (item.network || fileForceVlc || prefs.engineMode == Prefs.EngineMode.VLC) EngineKind.VLC else EngineKind.EXO
+		startEngine(kind, start)
+	}
+
+	/** Where you stopped in this file (forgotten again once you've watched it to the end). */
+	private fun saveFileResume() {
+		val item = fileQueue?.getOrNull(filePos) ?: return
+		val position = currentPositionForResult()
+		val duration = currentDurationForResult()
+		val watched = completed || (duration > 0 && position > duration - 90_000L)
+		if (watched) app.lumen.player.files.FilesStore.clearResume(this, item.key)
+		else if (position > 20_000L) app.lumen.player.files.FilesStore.saveResume(this, item.key, position)
+	}
+
+	/** Next in the folder now (this one is remembered where you stopped). */
+	private fun playNextFile(): Boolean {
+		val queue = fileQueue ?: return false
+		if (filePos + 1 !in queue.indices) return false
+		saveFileResume()
+		saveDelays()
+		hideControls()
+		startFile(filePos + 1, resume = true)
+		return true
 	}
 
 	override fun onStop() {
@@ -378,7 +474,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 		timeline.listener = this
 		btnPlay.setOnClickListener { togglePlayPause() }
-		btnNext.setOnClickListener { playNextEpisodeNow() }
+		btnNext.setOnClickListener { if (isFile) playNextFile() else playNextEpisodeNow() }
 		findViewById<View>(R.id.btn_subtitles).setOnClickListener { openPanel(PanelType.SUBTITLES) }
 		findViewById<View>(R.id.btn_audio).setOnClickListener { openPanel(PanelType.AUDIO) }
 		findViewById<View>(R.id.btn_sync).setOnClickListener { openPanel(PanelType.SYNC) }
@@ -626,6 +722,17 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 	/** End of an episode: offer the next one (Jellyfin-style "Up next"), otherwise close. */
 	private fun onPlaybackFinished() {
+		if (isFile) {
+			completed = true
+			saveFileResume()
+			val next = fileQueue?.getOrNull(filePos + 1)
+			if (next != null && prefs.autoPlayNext) {
+				showToast("Next: " + next.name.substringBeforeLast('.'))
+				completed = false
+				startFile(filePos + 1, resume = true)
+			} else finishWithResult(completed = true)
+			return
+		}
 		if (!isInternal) {
 			finishWithResult(completed = true)
 			return
@@ -2279,7 +2386,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		if (!isLive) {
 			val meta = metadata
 			val streamUrl = if (::request.isInitialized) request.uri.toString() else null
-			Reports.send(prefs, "playback-error", "${internalItemId ?: streamUrl}:${mode.name}:${engineKind.name}", mapOf(
+			Reports.send(prefs, "playback-error", "${internalItemId ?: streamUrl?.let { Reports.redact(it) }}:${mode.name}:${engineKind.name}", mapOf(
 				"message" to message,
 				"item" to internalItemId,
 				"title" to meta?.title,

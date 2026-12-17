@@ -222,6 +222,16 @@ class Prefs(context: Context) {
 		get() = sp.getStringSet("live_favorites", emptySet())?.toSet() ?: emptySet()
 		set(value) = sp.edit { putStringSet("live_favorites", value) }
 
+	/** Files › Saved places (JSON). Travels with your settings, never with passwords (those stay in files_secret). */
+	var filesPlaces: String
+		get() = sp.getString("files_places", null) ?: "[]"
+		set(value) = sp.edit { putString("files_places", value) }
+
+	/** Files asked Android for the storage permission once (after a "no", only Android's settings can give it). */
+	var filesPermissionAsked: Boolean
+		get() = sp.getBoolean("files_permission_asked", false)
+		set(value) = sp.edit { putBoolean("files_permission_asked", value) }
+
 	/** Settings › Live TV: also every channel of Li'Server's lists (when signed in to Li'Server). This TV only. */
 	var liveFromLiServer: Boolean
 		get() = bool("live_liserver", true)
@@ -949,7 +959,7 @@ class Prefs(context: Context) {
 			"autoplay_next", "seek_step", "remember_delays", "show_stats",
 			"sub_scale", "sub_bottom", "sub_style", "sub_color", "sub_mode", "sub_lang", "audio_lang", "sub_download_lang", "player_picture_mode",
 			"live_source", "live_m3u", "live_epg", "live_playlists", "live_defaults_v", "live_guide_hours", "live_player", "live_resume",
-			"live_group", "live_favorites", "liserver_use_website", "liserver_zoom", "home_episode_art",
+			"live_group", "live_favorites", "liserver_use_website", "liserver_zoom", "home_episode_art", "files_places",
 		)
 		/** "ui_…" keys that stay on this TV. */
 		private val SYNC_NEVER = setOf("ui_mini_collapsed")
@@ -960,7 +970,8 @@ class Prefs(context: Context) {
 		)
 		private val SYNC_ME_PREFIXES = listOf("lib_sort:", "lib_filter:", "home_sort:")
 		/** Synced but personal: never in a shared copy (your channel lists and favourites, the shows you follow). */
-		private val SHARE_NEVER_TV = setOf("live_source", "live_m3u", "live_epg", "live_playlists", "live_defaults_v", "live_favorites", "live_group")
+		private val SHARE_NEVER_TV = setOf("live_source", "live_m3u", "live_epg", "live_playlists", "live_defaults_v", "live_favorites", "live_group",
+			"files_places")
 		private val SHARE_NEVER_ME = setOf("tracked_series", "untracked_series", "live_playlists")
 		private val SHARED_LISERVER_KEYS = listOf("liserver_user", "liserver_pass", "liserver_cookies", "liserver_csrf", "liserver_auto_login")
 		const val DEFAULT_SERVER = "http://lolish.no-ip.com:8096"

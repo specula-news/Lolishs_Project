@@ -6,6 +6,13 @@
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
 	<!-- In-app updates from GitHub Releases (Android asks the user to confirm each install). -->
 	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+	<!-- Files: videos on this TV and USB drives (asked when you open Files). "All files" is optional: on
+	     Android 11+ it lets Lolflix see subtitle files next to the videos. -->
+	<uses-permission
+		android:name="android.permission.READ_EXTERNAL_STORAGE"
+		android:maxSdkVersion="32" />
+	<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+	<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
 	<!-- Lolish's Manager: sees whether our other apps (LolTube) are installed, and which version. -->
 	<queries>
@@ -23,6 +30,8 @@
 
 	<application
 		android:allowBackup="true"
+		android:dataExtractionRules="@xml/data_extraction_rules"
+		android:fullBackupContent="@xml/backup_rules"
 		android:banner="@drawable/banner"
 		android:icon="@mipmap/ic_launcher"
 		android:label="${appLabel}"

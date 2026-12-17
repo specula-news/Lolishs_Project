@@ -96,4 +96,6 @@ object Reports {
 	/** A stream address without its key. */
 	fun redact(url: String): String =
 		url.replace(Regex("(?i)([?&](api_?key|ApiKey|X-Emby-Token|token)=)[^&]*"), "$1…")
+			// a network share's sign-in (smb://user:password@server/…) never leaves the TV
+			.replace(Regex("^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@]*@"), "$1…@")
 }

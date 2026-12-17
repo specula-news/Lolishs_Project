@@ -1,0 +1,190 @@
+package app.lumen.player.files
+
+import android.content.Context
+import android.net.Uri
+import app.lumen.player.util.Prefs
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+/** A folder saved for one-press access: on this TV ("local", an absolute path) or a network share ("smb"). */
+data class Place(
+	val id: String,
+	val name: String,
+	val kind: String,
+	/** Local: "/storage/emulated/0/Movies". Network: "smb://LI/Torrent/Movies" (never with a password). */
+	val path: String,
+	val user: String = "",
+	val domain: String = "",
+) {
+	val isNetwork: Boolean get() = kind == KIND_SMB
+
+	fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("kind", kind).put("path", path)
+		.put("user", user).put("domain", domain)
+
+	companion object {
+		const val KIND_LOCAL = "local"
+		const val KIND_SMB = "smb"
+
+		fun fromJson(o: JSONObject): Place? {
+			val path = o.optString("path").takeIf { it.isNotBlank() } ?: return null
+			return Place(
+				id = o.optString("id").ifBlank { path },
+				name = o.optString("name").ifBlank { path.trimEnd('/').substringAfterLast('/') },
+				kind = if (o.optString("kind") == KIND_SMB) KIND_SMB else KIND_LOCAL,
+				path = path,
+				user = o.optString("user"),
+				domain = o.optString("domain"),
+			)
+		}
+	}
+}
+
+/** One video in a folder, ready for the player. [uri] may carry the share's sign-in; [key] never does. */
+data class FileItem(
+	val uri: String,
+	val key: String,
+	val name: String,
+	val subtitles: List<String>,
+	val network: Boolean,
+)
+
+/** The folder's videos the player goes through (Next file); set just before the player starts. */
+object FileQueue {
+	@Volatile var items: List<FileItem> = emptyList()
+}
+
+/**
+ * Files' own storage. Saved places live in the app's settings ("files_places", so they travel with your settings,
+ * without passwords). Network passwords stay on this TV only, in their own file that is left out of Android backups
+ * and never synced or shared. Where you stopped in each file is remembered on this TV.
+ */
+object FilesStore {
+	private const val SECRETS = "files_secret"
+	private const val RESUME = "files_resume"
+	private const val MAX_RESUME = 500
+
+	val VIDEO_EXTENSIONS = setOf(
+		"mkv", "mp4", "m4v", "avi", "mov", "ts", "m2ts", "mts", "webm", "wmv", "mpg", "mpeg", "flv", "vob", "ogv", "3gp", "divx",
+	)
+	val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt")
+
+	fun extension(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+	fun isVideo(name: String): Boolean = extension(name) in VIDEO_EXTENSIONS
+	fun isSubtitle(name: String): Boolean = extension(name) in SUBTITLE_EXTENSIONS
+
+	// Saved places ---------------------------------------------------------------------------------------
+
+	fun places(prefs: Prefs): List<Place> = runCatching {
+		val a = JSONArray(prefs.filesPlaces)
+		(0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let(Place::fromJson) }
+	}.getOrDefault(emptyList())
+
+	fun savePlaces(prefs: Prefs, places: List<Place>) {
+		val a = JSONArray()
+		places.forEach { a.put(it.toJson()) }
+		prefs.filesPlaces = a.toString()
+	}
+
+	fun addPlace(prefs: Prefs, place: Place): Place {
+		val list = places(prefs).filterNot { it.path.equals(place.path, ignoreCase = place.isNetwork) && it.user == place.user }
+		savePlaces(prefs, list + place)
+		return place
+	}
+
+	fun isSaved(prefs: Prefs, path: String, user: String): Boolean =
+		places(prefs).any { it.path.trimEnd('/').equals(path.trimEnd('/'), ignoreCase = it.isNetwork) && it.user == user }
+
+	// Network passwords (this TV only) ----------------------------------------------------------------------
+
+	private fun secretKey(host: String, user: String) = "pw:" + host.lowercase(Locale.ROOT) + "|" + user
+
+	fun password(context: Context, host: String, user: String): String =
+		context.getSharedPreferences(SECRETS, Context.MODE_PRIVATE).getString(secretKey(host, user), null).orEmpty()
+
+	fun setPassword(context: Context, host: String, user: String, password: String) {
+		val sp = context.getSharedPreferences(SECRETS, Context.MODE_PRIVATE)
+		if (password.isEmpty()) sp.edit().remove(secretKey(host, user)).apply()
+		else sp.edit().putString(secretKey(host, user), password).apply()
+	}
+
+	// Where you stopped -------------------------------------------------------------------------------------
+
+	fun resumeMs(context: Context, key: String): Long {
+		val raw = context.getSharedPreferences(RESUME, Context.MODE_PRIVATE).getString(key, null) ?: return 0L
+		return raw.substringBefore('|').toLongOrNull() ?: 0L
+	}
+
+	fun saveResume(context: Context, key: String, positionMs: Long) {
+		val sp = context.getSharedPreferences(RESUME, Context.MODE_PRIVATE)
+		val edit = sp.edit().putString(key, "$positionMs|${System.currentTimeMillis()}")
+		val all = sp.all
+		if (all.size > MAX_RESUME) {
+			all.entries.sortedBy { (it.value as? String)?.substringAfter('|')?.toLongOrNull() ?: 0L }
+				.take(all.size - MAX_RESUME).forEach { edit.remove(it.key) }
+		}
+		edit.apply()
+	}
+
+	fun clearResume(context: Context, key: String) {
+		context.getSharedPreferences(RESUME, Context.MODE_PRIVATE).edit().remove(key).apply()
+	}
+
+	// Network addresses -------------------------------------------------------------------------------------
+
+	/** "\\LI\Torrent\Movies", "LI/Torrent" or "smb://LI/Torrent" → "smb://LI/Torrent/Movies" (null if no server). */
+	fun normalizeShare(input: String): String? {
+		var s = input.trim().replace('\\', '/')
+		if (s.startsWith("smb://", ignoreCase = true)) s = s.substring(6)
+		s = s.trimStart('/').trimEnd('/')
+		if (s.isEmpty()) return null
+		val parts = s.split('/').filter { it.isNotEmpty() }
+		if (parts.isEmpty()) return null
+		return "smb://" + parts.joinToString("/")
+	}
+
+	fun host(smbPath: String): String = smbPath.removePrefix("smb://").substringBefore('/')
+
+	/** The address VLC opens: each part encoded, and the sign-in when there is one. */
+	fun playableSmb(context: Context, smbPath: String, user: String, domain: String): String {
+		val rest = smbPath.removePrefix("smb://")
+		val host = rest.substringBefore('/')
+		val path = rest.substringAfter('/', "").split('/').filter { it.isNotEmpty() }.joinToString("/") { Uri.encode(it) }
+		val auth = if (user.isNotBlank()) {
+			val name = if (domain.isNotBlank()) "$domain;$user" else user
+			val pw = password(context, host, user)
+			Uri.encode(name) + (if (pw.isNotEmpty()) ":" + Uri.encode(pw) else "") + "@"
+		} else ""
+		return "smb://$auth$host/" + path
+	}
+
+	/** Natural order: "Episode 2" before "Episode 10". */
+	val NATURAL: Comparator<String> = Comparator { a, b ->
+		val x = a.lowercase(Locale.ROOT)
+		val y = b.lowercase(Locale.ROOT)
+		var i = 0
+		var j = 0
+		while (i < x.length && j < y.length) {
+			val cx = x[i]
+			val cy = y[j]
+			if (cx.isDigit() && cy.isDigit()) {
+				var ei = i
+				while (ei < x.length && x[ei].isDigit()) ei++
+				var ej = j
+				while (ej < y.length && y[ej].isDigit()) ej++
+				val nx = x.substring(i, ei).trimStart('0')
+				val ny = y.substring(j, ej).trimStart('0')
+				if (nx.length != ny.length) return@Comparator nx.length - ny.length
+				val c = nx.compareTo(ny)
+				if (c != 0) return@Comparator c
+				i = ei
+				j = ej
+			} else {
+				if (cx != cy) return@Comparator cx - cy
+				i++
+				j++
+			}
+		}
+		(x.length - i) - (y.length - j)
+	}
+}
