@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * Settings › Users & server › Your settings: a user's settings kept on this TV only, or also on Li'Server
+ * Settings › Cloud (Li'Server): a user's settings kept on this TV only, or also on Li'Server
  * (in their Li'Server account), so they follow them to every TV and phone with Lolflix.
  *
  * On Li'Server: a change is sent a few seconds after it's made; when the app starts, a copy saved from
@@ -22,6 +22,12 @@ import org.json.JSONObject
  */
 object SettingsSync {
 	const val APP = "lolflix"
+	/** Sent to LolTube and Loltab by "Sync all my apps now" (and received from them): each app syncs its own settings. */
+	const val ACTION_CLOUD_SYNC = "app.lolish.action.CLOUD_SYNC"
+	val OTHER_APPS = listOf("app.loltube.tv", "app.loltab.browser")
+
+	/** What [syncNow] did: "saved", "loaded" (something changed), "same". */
+	class Outcome(val what: String, val saved: Long = 0L, val device: String = "")
 	private const val SEND_AFTER_MS = 4_000L
 	private const val PULL_AT_MOST_EVERY_MS = 60_000L
 
@@ -90,7 +96,12 @@ object SettingsSync {
 		handler.removeCallbacks(send)
 		val before = changes
 		val saved = LiServerApi(prefs).saveAppSettings(APP, prefs.exportSynced(), device)
-		if (saved > 0L) prefs.syncKnownSaved = saved
+		if (saved > 0L) {
+			prefs.syncKnownSaved = saved
+			prefs.cloudSavedAt = System.currentTimeMillis()
+			prefs.cloudRemoteSaved = saved
+			prefs.cloudRemoteDevice = device
+		}
 		if (changes == before) prefs.syncPendingSince = 0L
 		return saved
 	}
@@ -99,16 +110,43 @@ object SettingsSync {
 	suspend fun pull(prefs: Prefs): Boolean {
 		val remote = LiServerApi(prefs).appSettings(APP)
 		val settings = remote.settings ?: throw LiServerException(404, "Empty", "Nothing saved on Li'Server yet")
-		return apply(prefs, settings, remote.saved)
+		return apply(prefs, settings, remote.saved, remote.device)
 	}
 
 	/** What's on Li'Server, for the question when you turn it on: null = nothing saved yet. */
 	suspend fun remoteInfo(prefs: Prefs): Pair<Long, String>? {
 		val remote = LiServerApi(prefs).appSettings(APP)
-		return if (remote.settings == null || remote.saved <= 0L) null else remote.saved to remote.device
+		val has = remote.settings != null && remote.saved > 0L
+		prefs.cloudRemoteSaved = if (has) remote.saved else 0L
+		prefs.cloudRemoteDevice = if (has) remote.device else ""
+		return if (has) remote.saved to remote.device else null
 	}
 
-	private fun apply(prefs: Prefs, settings: JSONObject, saved: Long): Boolean {
+	/**
+	 * "Sync all my apps now" (and the same asked by LolTube or Loltab): changed here since the last sync → saved;
+	 * otherwise a copy saved elsewhere since the last sync → taken; otherwise nothing to do.
+	 */
+	suspend fun syncNow(context: Context, prefs: Prefs): Outcome {
+		device = deviceName(context)
+		val remote = LiServerApi(prefs).appSettings(APP)
+		val settings = remote.settings
+		val pending = prefs.syncPendingSince
+		if (settings != null && remote.saved > 0L) {
+			prefs.cloudRemoteSaved = remote.saved
+			prefs.cloudRemoteDevice = remote.device
+		}
+		return when {
+			settings == null || remote.saved <= 0L -> Outcome("saved", push(prefs), device)
+			remote.saved != prefs.syncKnownSaved && !(pending > 0L && pending > remote.saved * 1000L) -> {
+				val changed = apply(prefs, settings, remote.saved, remote.device)
+				Outcome(if (changed) "loaded" else "same", remote.saved, remote.device)
+			}
+			pending > 0L || remote.saved != prefs.syncKnownSaved -> Outcome("saved", push(prefs), device)
+			else -> Outcome("same", remote.saved, remote.device)
+		}
+	}
+
+	private fun apply(prefs: Prefs, settings: JSONObject, saved: Long, from: String = ""): Boolean {
 		applying = true
 		val changed = try {
 			prefs.importSynced(settings)
@@ -117,6 +155,11 @@ object SettingsSync {
 		}
 		prefs.syncKnownSaved = saved
 		prefs.syncPendingSince = 0L
+		prefs.cloudLoadedAt = System.currentTimeMillis()
+		prefs.cloudLoadedCopy = saved
+		prefs.cloudLoadedDevice = from
+		prefs.cloudRemoteSaved = saved
+		prefs.cloudRemoteDevice = from
 		return changed
 	}
 
@@ -126,5 +169,27 @@ object SettingsSync {
 		}.getOrNull()
 		return named?.takeIf { it.isNotBlank() } ?: listOf(Build.MANUFACTURER, Build.MODEL)
 			.filter { !it.isNullOrBlank() }.distinct().joinToString(" ").ifBlank { "Lolflix" }
+	}
+}
+
+/**
+ * "Sync all my apps now" pressed in LolTube or Loltab (or here): syncs this app's settings in the background, only when
+ * signed in to Li'Server. It exposes nothing: the answer goes to Li'Server, never back to the sender.
+ */
+class CloudSyncReceiver : android.content.BroadcastReceiver() {
+	override fun onReceive(context: Context, intent: android.content.Intent) {
+		if (intent.action != SettingsSync.ACTION_CLOUD_SYNC) return
+		val app = context.applicationContext
+		val prefs = Prefs(app)
+		if (prefs.liServerUser == null) return
+		val pending = goAsync()
+		CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+			try {
+				kotlinx.coroutines.withTimeout(25_000L) { SettingsSync.syncNow(app, prefs) }
+			} catch (_: Exception) {
+			} finally {
+				pending.finish()
+			}
+		}
 	}
 }

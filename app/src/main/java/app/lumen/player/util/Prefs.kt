@@ -439,6 +439,36 @@ class Prefs(context: Context) {
 		get() = sp.getLong(profileKey("sync_known_saved"), 0L)
 		set(value) = sp.edit { putLong(profileKey("sync_known_saved"), value) }
 
+	// The Cloud section's dates (this TV only, never synced): when this TV saved / loaded, and the newest copy seen.
+	/** When this TV last saved its settings to Li'Server (this TV's clock, ms; 0 = never). */
+	var cloudSavedAt: Long
+		get() = sp.getLong(profileKey("cloud_saved_at"), 0L)
+		set(value) = sp.edit { putLong(profileKey("cloud_saved_at"), value) }
+
+	/** When this TV last took the copy on Li'Server (this TV's clock, ms; 0 = never). */
+	var cloudLoadedAt: Long
+		get() = sp.getLong(profileKey("cloud_loaded_at"), 0L)
+		set(value) = sp.edit { putLong(profileKey("cloud_loaded_at"), value) }
+
+	/** The copy this TV took: when it was saved (Li'Server's clock, seconds) and from which device. */
+	var cloudLoadedCopy: Long
+		get() = sp.getLong(profileKey("cloud_loaded_copy"), 0L)
+		set(value) = sp.edit { putLong(profileKey("cloud_loaded_copy"), value) }
+	var cloudLoadedDevice: String
+		get() = str(profileKey("cloud_loaded_device")).orEmpty()
+		set(value) = putStr(profileKey("cloud_loaded_device"), value)
+
+	/** The newest copy seen on Li'Server: when it was saved (seconds, 0 = none) and from which device. */
+	var cloudRemoteSaved: Long
+		get() = sp.getLong(profileKey("cloud_remote_saved"), 0L)
+		set(value) = sp.edit { putLong(profileKey("cloud_remote_saved"), value) }
+	var cloudRemoteDevice: String
+		get() = str(profileKey("cloud_remote_device")).orEmpty()
+		set(value) = putStr(profileKey("cloud_remote_device"), value)
+
+	/** How many settings travel (for the Cloud section). */
+	fun syncedCount(): Int = exportSynced().let { (it.optJSONObject("tv")?.length() ?: 0) + (it.optJSONObject("me")?.length() ?: 0) }
+
 	/** When a setting was last changed on this TV and not sent yet (0 = nothing waiting). */
 	var syncPendingSince: Long
 		get() = sp.getLong(profileKey("sync_pending_since"), 0L)

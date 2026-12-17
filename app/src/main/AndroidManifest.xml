@@ -63,6 +63,15 @@
 			android:name=".util.UpdateReceiver"
 			android:exported="false" />
 
+		<!-- "Sync all my apps now" in LolTube or Loltab: Lolflix syncs its own settings with Li'Server (exposes nothing). -->
+		<receiver
+			android:name=".util.CloudSyncReceiver"
+			android:exported="true">
+			<intent-filter>
+				<action android:name="app.lolish.action.CLOUD_SYNC" />
+			</intent-filter>
+		</receiver>
+
 		<!-- Gives LolTube and Loltab the Li'Server address (nothing else) so they update from it too. -->
 		<provider
 			android:name=".util.UpdateServerProvider"
