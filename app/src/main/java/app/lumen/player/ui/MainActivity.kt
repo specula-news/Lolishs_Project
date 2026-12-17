@@ -1354,7 +1354,7 @@ class MainActivity : BaseActivity() {
 
 	/** Files asked for the storage permission: it shows what it can now. */
 	@Deprecated("Deprecated in Java")
-	override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+	override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
 		@Suppress("DEPRECATION")
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults)
 		if (requestCode == REQUEST_FILES_PERMISSION) (page as? app.lumen.player.ui.pages.FilesPage)?.onPermissionResult()
