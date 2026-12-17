@@ -1,11 +1,13 @@
 package app.lumen.player.util
 
+import android.content.Context
 import android.os.Build
 import android.util.Log
 import app.lumen.player.BuildConfig
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
@@ -24,10 +26,6 @@ object Reports {
 		synchronized(sent) {
 			if (!sent.add("$kind|$key") || sent.size > 200) return
 		}
-		var base = prefs.liServerUrl.trim().trimEnd('/')
-		if (!base.startsWith("http")) base = "https://$base"
-		if (!base.startsWith("https://")) return
-		val trusted = prefs.trustedCertHosts
 		val body = JSONObject()
 			.put("app", "lolflix")
 			.put("kind", kind)
@@ -35,9 +33,37 @@ object Reports {
 			.put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
 			.put("android", Build.VERSION.RELEASE)
 		for ((k, v) in fields) body.put(k, v ?: JSONObject.NULL)
+		post(prefs, "/api/reports", body, "report")
+	}
+
+	/**
+	 * "Here I am": once per app start Li'Server learns which version runs on which TV (Projects page), so you can
+	 * see whether every TV has the newest one. A random id for this install (made once, kept only on this TV) tells
+	 * two TVs of the same model apart. Failures (no Li'Server, an older one) are ignored.
+	 */
+	fun hello(context: Context) {
+		val local = context.applicationContext.getSharedPreferences("device", Context.MODE_PRIVATE)
+		val install = local.getString("install_id", null) ?: UUID.randomUUID().toString().also {
+			local.edit().putString("install_id", it).apply()
+		}
+		val body = JSONObject()
+			.put("app", "lolflix")
+			.put("version", BuildConfig.VERSION_NAME)
+			.put("install", install)
+			.put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+			.put("android", Build.VERSION.RELEASE)
+		post(Prefs(context), "/api/apps/hello", body, "hello")
+	}
+
+	/** POST [body] to Li'Server on a background thread (https only; its own certificate if you chose to trust it). */
+	private fun post(prefs: Prefs, path: String, body: JSONObject, what: String) {
+		var base = prefs.liServerUrl.trim().trimEnd('/')
+		if (!base.startsWith("http")) base = "https://$base"
+		if (!base.startsWith("https://")) return
+		val trusted = prefs.trustedCertHosts
 		Thread({
 			try {
-				val url = URL("$base/api/reports")
+				val url = URL("$base$path")
 				val c = url.openConnection() as HttpURLConnection
 				if (c is HttpsURLConnection && url.host in trusted) {
 					// You chose to trust this server's own certificate (Settings): same as Li'Server search.
@@ -53,9 +79,9 @@ object Reports {
 				c.responseCode
 				c.disconnect()
 			} catch (e: Exception) {
-				Log.w("Reports", "Couldn't send a report: ${e.message}")
+				Log.w("Reports", "Couldn't send ($what): ${e.message}")
 			}
-		}, "report").start()
+		}, what).start()
 	}
 
 	private val trusting by lazy {

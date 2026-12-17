@@ -9,6 +9,10 @@ class LolishApp : Application() {
 	override fun onCreate() {
 		super.onCreate()
 		app.lumen.player.util.Updater.init(this)
+		// Li'Server's Projects page: which version runs on this TV (once per start, a little after it)
+		android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+			runCatching { app.lumen.player.util.Reports.hello(this) }
+		}, 10_000L)
 		val previous = Thread.getDefaultUncaughtExceptionHandler()
 		Thread.setDefaultUncaughtExceptionHandler { thread, error ->
 			runCatching {

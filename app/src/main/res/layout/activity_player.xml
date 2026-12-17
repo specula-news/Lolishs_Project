@@ -202,12 +202,19 @@
 				android:textSize="16sp" />
 		</LinearLayout>
 
+		<!-- The buttons grow a little when selected: the padding gives Play (the first one) room for that, so it is
+		     never cut off at the edge of the row. -->
 		<LinearLayout
 			android:layout_width="match_parent"
 			android:layout_height="wrap_content"
-			android:layout_marginTop="18dp"
+			android:layout_marginTop="12dp"
+			android:clipChildren="false"
+			android:clipToPadding="false"
 			android:gravity="center_vertical"
-			android:orientation="horizontal">
+			android:orientation="horizontal"
+			android:paddingStart="8dp"
+			android:paddingTop="6dp"
+			android:paddingBottom="6dp">
 
 			<ImageButton
 				android:id="@+id/btn_play"
@@ -218,20 +225,13 @@
 				android:src="@drawable/ic_pl_pause" />
 
 			<ImageButton
-				android:id="@+id/btn_rewind"
+				android:id="@+id/btn_next"
 				style="@style/Lumen.IconButton"
 				android:background="@drawable/bg_player_button"
-				android:contentDescription="@string/skip_back"
+				android:contentDescription="@string/next_episode"
 				android:nextFocusUp="@id/timeline"
-				android:src="@drawable/ic_pl_rewind" />
-
-			<ImageButton
-				android:id="@+id/btn_forward"
-				style="@style/Lumen.IconButton"
-				android:background="@drawable/bg_player_button"
-				android:contentDescription="@string/skip_forward"
-				android:nextFocusUp="@id/timeline"
-				android:src="@drawable/ic_pl_forward" />
+				android:src="@drawable/ic_pl_next"
+				android:visibility="gone" />
 
 			<View
 				android:layout_width="1dp"

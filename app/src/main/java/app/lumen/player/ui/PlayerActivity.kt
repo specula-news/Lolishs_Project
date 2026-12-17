@@ -168,6 +168,9 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	private lateinit var remaining: TextView
 	private lateinit var timeline: TimelineView
 	private lateinit var btnPlay: ImageButton
+	private lateinit var btnNext: ImageButton
+	/** The episode after this one (with a file), for the Next episode button; null when there is none. */
+	private var nextEpisodeId: String? = null
 	private lateinit var btnChapters: ImageButton
 	private lateinit var focusLabel: TextView
 	private lateinit var engineLabel: TextView
@@ -341,6 +344,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		remaining = findViewById(R.id.remaining)
 		timeline = findViewById(R.id.timeline)
 		btnPlay = findViewById(R.id.btn_play)
+		btnNext = findViewById(R.id.btn_next)
 		btnChapters = findViewById(R.id.btn_chapters)
 		focusLabel = findViewById(R.id.focus_label)
 		engineLabel = findViewById(R.id.engine_label)
@@ -372,8 +376,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 		timeline.listener = this
 		btnPlay.setOnClickListener { togglePlayPause() }
-		findViewById<View>(R.id.btn_rewind).setOnClickListener { seekBy(-prefs.seekStepSec * 1000L) }
-		findViewById<View>(R.id.btn_forward).setOnClickListener { seekBy(prefs.seekStepSec * 1000L) }
+		btnNext.setOnClickListener { playNextEpisodeNow() }
 		findViewById<View>(R.id.btn_subtitles).setOnClickListener { openPanel(PanelType.SUBTITLES) }
 		findViewById<View>(R.id.btn_audio).setOnClickListener { openPanel(PanelType.AUDIO) }
 		findViewById<View>(R.id.btn_sync).setOnClickListener { openPanel(PanelType.SYNC) }
@@ -387,7 +390,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		skipButton.setOnClickListener { onSkipClicked() }
 
 		// Show the name of the focused button next to the row, like the Google TV player.
-		val buttons = listOf(R.id.btn_play, R.id.btn_rewind, R.id.btn_forward, R.id.btn_subtitles, R.id.btn_audio,
+		val buttons = listOf(R.id.btn_play, R.id.btn_next, R.id.btn_subtitles, R.id.btn_audio,
 			R.id.btn_sync, R.id.btn_player, R.id.btn_chapters, R.id.btn_settings, R.id.btn_info)
 		val buttonSize = Ui.dp(this, Ui.playerButtonDp(prefs))
 		buttons.forEach { id ->
@@ -492,6 +495,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		internalItemId = itemId
 		metadata = meta
 		lastEpisodeChecked = false
+		findNextEpisode(currentSession, meta, itemId)
 		airCard?.let { (it.parent as? ViewGroup)?.removeView(it) }
 		airCard = null
 		completed = false
@@ -922,6 +926,31 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			}
 			playNext(next.id)
 		}
+	}
+
+	/** The Next episode button shows only for an episode whose next one has a file on the server. */
+	private fun findNextEpisode(currentSession: app.lumen.player.jellyfin.Session, meta: ItemMetadata, itemId: String) {
+		nextEpisodeId = null
+		btnNext.visibility = View.GONE
+		val seriesId = meta.seriesId
+		if (!meta.isEpisode || seriesId == null) return
+		lifecycleScope.launch {
+			val next = runCatching { api.nextEpisode(currentSession, seriesId, itemId) }.getOrNull() ?: return@launch
+			if (next.locationType.equals("Virtual", ignoreCase = true) || internalItemId != itemId || isFinishing) return@launch
+			nextEpisodeId = next.id
+			btnNext.contentDescription = getString(R.string.next_episode) +
+				listOfNotNull(next.episodeCode, next.name).joinToString("  \u2014  ").let { if (it.isEmpty()) "" else ":  $it" }
+			btnNext.visibility = View.VISIBLE
+		}
+	}
+
+	/** Next episode button: the next one starts now; this one is saved where you stopped (like stopping it). */
+	private fun playNextEpisodeNow() {
+		val id = nextEpisodeId ?: return
+		reporter?.stop(currentPositionForResult())
+		reporter = null
+		hideControls()
+		playNext(id)
 	}
 
 	private fun playNext(itemId: String) {
