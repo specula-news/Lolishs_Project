@@ -101,6 +101,12 @@ data class LiDiscover(
 /** An app's settings kept on Li'Server for the signed-in user ([settings] null: none saved yet). */
 data class LiAppSettings(val settings: JSONObject?, val saved: Long, val device: String)
 
+/** Someone's look and settings shared on Li'Server ([mine]: your own). [saved]: Li'Server's clock, seconds. */
+data class LiSharedCopy(val id: String, val name: String, val saved: Long, val keys: Int, val mine: Boolean)
+
+/** Whether you share this app's settings, since when, and under which name. */
+data class LiShareState(val shared: Boolean, val saved: Long, val name: String)
+
 /** Where a download will be saved, worked out the same way as the website's download dialog. */
 data class LiPlan(
 	val base: String,
@@ -328,6 +334,100 @@ class LiServerApi(private val prefs: Prefs) {
 		json?.optLong("saved", 0L) ?: 0L
 	}
 
+	/** Whether you share this app's look and settings with everyone on Li'Server. */
+	suspend fun shareState(app: String): LiShareState = shareCall {
+		val json = call("GET", "/api/appsettings/$app/share") as? JSONObject
+			?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
+		LiShareState(json.optBoolean("shared"), json.optLong("saved", 0L), json.optString("name"))
+	}
+
+	/** Shares (or refreshes) your look and settings; returns Li'Server's "saved" time. */
+	suspend fun shareAppSettings(app: String, settings: JSONObject): Long = shareCall {
+		val json = call("PUT", "/api/appsettings/$app/share", body = JSONObject().put("settings", settings)) as? JSONObject
+		json?.optLong("saved", 0L) ?: 0L
+	}
+
+	/** Stops sharing. */
+	suspend fun unshareAppSettings(app: String) {
+		shareCall { call("DELETE", "/api/appsettings/$app/share") }
+	}
+
+	/** Everyone's shared copies of this app's settings (yours marked), newest first. */
+	suspend fun sharedCopies(app: String): List<LiSharedCopy> = shareCall {
+		val json = call("GET", "/api/appsettings/$app/shared") as? JSONObject
+			?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
+		val array = json.optJSONArray("copies") ?: JSONArray()
+		(0 until array.length()).mapNotNull { i ->
+			val o = array.optJSONObject(i) ?: return@mapNotNull null
+			LiSharedCopy(o.optString("id"), o.optString("name").ifBlank { "Someone" }, o.optLong("saved", 0L), o.optInt("keys"), o.optBoolean("mine"))
+		}.filter { it.id.isNotBlank() }
+	}
+
+	/** One shared copy: its name, when it was shared, and the settings. */
+	suspend fun sharedCopy(app: String, id: String): Triple<String, Long, JSONObject> = shareCall {
+		val json = call("GET", "/api/appsettings/$app/shared/${URLEncoder.encode(id, "UTF-8")}") as? JSONObject
+			?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
+		val settings = json.optJSONObject("settings") ?: throw LiServerException(404, "Gone", "Not shared any more")
+		Triple(json.optString("name").ifBlank { "Someone" }, json.optLong("saved", 0L), settings)
+	}
+
+	/** Sharing needs Li'Server 1.3.6: an older one answers "not found". */
+	private inline fun <T> shareCall(block: () -> T): T = try {
+		block()
+	} catch (e: LiServerException) {
+		throw when {
+			e.code == 404 && (e.error == "Not shared (any more)" || e.error == "Gone") -> LiServerException(404, "Gone", "Not shared any more")
+			e.code == 404 || e.code == 405 -> LiServerException(e.code, "Old", "Li'Server needs updating (1.3.6 or newer)")
+			e.needsLogin -> LiServerException(e.code, e.error, "Sign in to Li'Server first (Settings › Li'Server)")
+			else -> e
+		}
+	}
+
+	/**
+	 * Li'Server's Live TV as one list: every channel of all its playlists once, each with the streams all the lists
+	 * have for it (an older Li'Server gives each stream as its own channel).
+	 */
+	suspend fun liveTvChannelsLink(): String {
+		val json = call("GET", "/api/livetv") as? JSONObject
+			?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
+		val links = json.optJSONObject("links") ?: throw LiServerException(0, null, "Li'Server has no Live TV link")
+		return links.optString("unique").takeIf { it.isNotBlank() }
+			?: links.optString("channels").takeIf { it.isNotBlank() }?.let { "$it?unique=1" }
+			?: throw LiServerException(0, null, "Li'Server has no Live TV link")
+	}
+
+	/** Downloads [url] (Li'Server's certificate and sign-in) into [file]. Blocking: call off the main thread. */
+	fun downloadTo(url: String, file: java.io.File) {
+		val connection = open(URL(url))
+		try {
+			connection.connectTimeout = 15_000
+			connection.readTimeout = 120_000
+			val cookies = prefs.liServerCookies
+			if (cookies.isNotEmpty()) connection.setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+			val code = connection.responseCode
+			if (code !in 200..299) throw java.io.IOException("Li'Server answered HTTP $code")
+			connection.inputStream.use { input -> file.outputStream().use { input.copyTo(it, 64 * 1024) } }
+		} finally {
+			connection.disconnect()
+		}
+	}
+
+	/** Sends [body] as JSON to [url] on Li'Server; true when it answered 2xx. Blocking: call off the main thread. */
+	fun postJson(url: String, body: JSONObject): Boolean {
+		val connection = open(URL(url))
+		try {
+			connection.connectTimeout = 10_000
+			connection.readTimeout = 15_000
+			connection.requestMethod = "POST"
+			connection.doOutput = true
+			connection.setRequestProperty("Content-Type", "application/json")
+			connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+			return connection.responseCode in 200..299
+		} finally {
+			connection.disconnect()
+		}
+	}
+
 	/** An older Li'Server has no place for settings: say so instead of "not found". */
 	private inline fun <T> settingsCall(block: () -> T): T = try {
 		block()
@@ -390,7 +490,7 @@ class LiServerApi(private val prefs: Prefs) {
 			val cookies = prefs.liServerCookies
 			if (cookies.isNotEmpty()) connection.setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
 			val code = try {
-				if (method != "GET") {
+				if (method != "GET" && method != "DELETE") {
 					connection.doOutput = true
 					connection.setRequestProperty("Content-Type", "application/json")
 					connection.outputStream.use { it.write((body ?: JSONObject()).toString().toByteArray(Charsets.UTF_8)) }

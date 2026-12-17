@@ -183,13 +183,14 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 		val favorites = prefs.liveFavorites
 		val favCount = all.count { it.key in favorites }
 		if (favCount > 0) names[FAVORITES] = favCount
-		// Several playlists: one group each, then the playlists' own groups.
-		val lists = LiveTv.playlists(prefs)
-		if (lists.size > 1) lists.forEach { list ->
-			val count = all.count { it.playlistId == list.id }
+		// Several playlists (Li'Server's list counts as one): one group each, then the playlists' own groups.
+		val lists = LiveTv.playlists(prefs).map { it.id to it.name } +
+			(if (all.any { it.playlistId == LiveTv.LISERVER }) listOf(LiveTv.LISERVER to "Li'Server (all its lists)") else emptyList())
+		if (lists.size > 1) lists.forEach { (id, name) ->
+			val count = all.count { it.playlistId == id }
 			if (count > 0) {
-				names[PLAYLIST + list.id] = count
-				playlistNames[PLAYLIST + list.id] = "▸ ${list.name}"
+				names[PLAYLIST + id] = count
+				playlistNames[PLAYLIST + id] = "▸ $name"
 			}
 		}
 		all.forEach { channel ->
@@ -413,6 +414,7 @@ class LiveTvPage(host: MainActivity) : Page(host) {
 				title = listOfNotNull(ch.number, ch.name).joinToString("  "),
 				source = ch.url ?: "jf:${ch.jellyfinId}",
 				headers = ch.headers,
+				sources = if (ch.url != null) ch.sources() else emptyList(),
 			)
 		}
 		prefs.liveLastChannel = channels[index].key

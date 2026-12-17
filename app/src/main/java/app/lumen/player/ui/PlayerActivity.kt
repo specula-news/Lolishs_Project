@@ -63,6 +63,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		private const val EXTRA_START_MS = "lolish.start_ms"
 		private const val EXTRA_MODE = "lolish.mode"
 		private const val EXTRA_LIVE_INDEX = "lolish.live_index"
+		/** Live TV: a stream with no picture (or sound) this long makes way for the channel's next one. */
+		private const val LIVE_NO_PICTURE_MS = 12_000L
 		private val SKIPPABLE = setOf("Intro", "Outro", "Recap", "Preview", "Commercial")
 		private val SPEEDS = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
 		/** "Track 3", "Undefined", "External 1"… names that say nothing about the language. */
@@ -1079,6 +1081,10 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			newEngine.load(request, subtitlesForEngine, startPositionMs)
 		} catch (t: Throwable) {
 			// A stream the engine can't even start (an unknown format): never close the app over it.
+			if (isLive && liveSources.size > 1) {
+				liveSourceFailed(t.message ?: t.javaClass.simpleName, canFallback = kind == EngineKind.EXO)
+				return
+			}
 			if (isLive && kind == EngineKind.EXO) {
 				showToast("Trying VLC for this channel")
 				startEngine(EngineKind.VLC, 0L)
@@ -1135,6 +1141,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		if (playing && !current.isBuffering && loading.visibility == View.VISIBLE && !firstFrameShown) {
 			// Audio-only streams never render a video frame.
 			loading.visibility = View.GONE
+			liveSucceeded()
 		}
 		if (playing) bumpHideTimer() else handler.removeCallbacks(hideControlsRunnable)
 	}
@@ -1154,6 +1161,11 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	}
 
 	private fun handleEngineError(message: String, canFallback: Boolean) {
+		if (isLive && liveSources.size > 1) {
+			// Live TV with backup streams: the next one (VLC first for this one when the engine is Automatic).
+			liveSourceFailed(message, canFallback)
+			return
+		}
 		val position = engine?.positionMs?.takeIf { it > 0 }
 			?: lastKnownPositionMs.takeIf { it > 0 }
 			?: request.startPositionMs
@@ -1186,6 +1198,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 	override fun onEngineFirstFrame() {
 		if (firstFrameShown) return
+		liveSucceeded()
 		firstFrameShown = true
 		firstFrameAt = SystemClock.elapsedRealtime()
 		engine?.let { reporter?.start(it.positionMs) }
@@ -1463,6 +1476,20 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	private var channelBanner: TextView? = null
 	private val hideBanner = Runnable { channelBanner?.animate()?.alpha(0f)?.setDuration(250L)?.start() }
 
+	/**
+	 * The streams of the channel now tuned (the same channel from several lists), the one that played last time first.
+	 * One that doesn't play — an error, or no picture in [LIVE_NO_PICTURE_MS] — makes way for the next.
+	 */
+	private var liveSources: List<app.lumen.player.livetv.LiveTv.Source> = emptyList()
+	private var liveSourceIdx = 0
+	/** The VLC try of this stream was made (Automatic engine, after ExoPlayer couldn't play it). */
+	private var liveVlcTried = false
+	/** The stream now tuned shows a picture (or plays sound). */
+	private var liveOk = false
+	private val liveNoPicture = Runnable {
+		if (isLive && !liveOk && !isFinishing && errorCard.visibility != View.VISIBLE) liveSourceFailed("no picture", canFallback = false)
+	}
+
 	/** Switches to channel [index] (wrapping around). [quick]: zapping, so wait a moment for more presses. */
 	private fun tune(index: Int, quick: Boolean) {
 		val queue = liveQueue ?: return
@@ -1471,6 +1498,11 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		prefs.liveLastChannel = entry.key
 		titleView.text = entry.title
 		loadingTitle.text = entry.title
+		// Zapping ends trying the other streams of the last channel.
+		handler.removeCallbacks(liveNoPicture)
+		liveSources = emptyList()
+		liveSourceIdx = 0
+		liveOk = false
 		showChannelBanner()
 		liveStreamReady = false
 		tuneJob?.cancel()
@@ -1478,8 +1510,16 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			if (quick) kotlinx.coroutines.delay(400L)
 			loading.visibility = View.VISIBLE
 			errorCard.visibility = View.GONE
+			if (!entry.source.startsWith("jf:")) {
+				val all = entry.sources.ifEmpty { listOf(app.lumen.player.livetv.LiveTv.Source(entry.source, entry.headers)) }
+				val good = if (all.size > 1) prefs.liveGoodSource(entry.key) else null
+				liveSources = if (good != null) all.sortedBy { if (it.url == good) 0 else 1 } else all
+				liveSourceIdx = 0
+				playLiveSource()
+				return@launch
+			}
 			var headers = entry.headers
-			val address = if (entry.source.startsWith("jf:")) {
+			val address = run {
 				val current = api.session()
 				if (current == null) {
 					showError("Sign in to Jellyfin to watch its channels.", 0L)
@@ -1490,8 +1530,6 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 					showError("The server couldn't start ${entry.title} (${it.message}).", 0L)
 					return@launch
 				}
-			} else {
-				entry.source
 			}
 			request = PlayRequest(
 				uri = Uri.parse(address),
@@ -1506,6 +1544,65 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			liveStreamReady = true
 			startEngine(if (prefs.livePlayer == 1) EngineKind.VLC else EngineKind.EXO, 0L)
 		}
+	}
+
+	/** Plays stream [liveSourceIdx] of the channel now tuned, with the Live TV player you chose. */
+	private fun playLiveSource() {
+		val entry = liveQueue?.getOrNull(livePos) ?: return
+		val source = liveSources.getOrNull(liveSourceIdx) ?: return
+		liveVlcTried = false
+		liveOk = false
+		request = PlayRequest(
+			uri = Uri.parse(source.url),
+			title = entry.title,
+			startPositionMs = 0L,
+			subtitles = emptyList(),
+			headers = source.headers,
+			fileName = null,
+			callerPackage = null,
+		)
+		subtitlesForEngine = emptyList()
+		liveStreamReady = true
+		if (liveSourceIdx > 0) showChannelBanner()
+		startLiveEngine(if (prefs.livePlayer == 1) EngineKind.VLC else EngineKind.EXO)
+	}
+
+	private fun startLiveEngine(kind: EngineKind) {
+		handler.removeCallbacks(liveNoPicture)
+		if (liveSources.size > 1) handler.postDelayed(liveNoPicture, LIVE_NO_PICTURE_MS)
+		startEngine(kind, 0L)
+	}
+
+	/**
+	 * A stream of the channel didn't play: VLC on the same stream first (Automatic engine, ExoPlayer couldn't), then
+	 * the next stream; when none plays, the error with what to do.
+	 */
+	private fun liveSourceFailed(message: String, canFallback: Boolean) {
+		handler.removeCallbacks(liveNoPicture)
+		if (canFallback && engineKind == EngineKind.EXO && prefs.engineMode == Prefs.EngineMode.AUTO && !liveVlcTried) {
+			liveVlcTried = true
+			startLiveEngine(EngineKind.VLC)
+			return
+		}
+		liveSources.getOrNull(liveSourceIdx)?.let { app.lumen.player.livetv.LiveTv.report(this, it, false) }
+		if (liveSourceIdx + 1 < liveSources.size) {
+			liveSourceIdx++
+			playLiveSource()
+			return
+		}
+		val title = liveQueue?.getOrNull(livePos)?.title ?: "this channel"
+		showError("None of the ${liveSources.size} streams of $title play right now ($message).", 0L)
+	}
+
+	/** The stream now tuned plays: remembered for this channel (tried first next time), and Li'Server hears it. */
+	private fun liveSucceeded() {
+		if (!isLive || liveOk) return
+		liveOk = true
+		handler.removeCallbacks(liveNoPicture)
+		val entry = liveQueue?.getOrNull(livePos) ?: return
+		val source = liveSources.getOrNull(liveSourceIdx) ?: return
+		if (liveSources.size > 1) prefs.setLiveGoodSource(entry.key, source.url)
+		app.lumen.player.livetv.LiveTv.report(this, source, true)
 	}
 
 	/** A few seconds of: channel, what's on now and next. */
@@ -1535,6 +1632,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			append(entry.title)
 			if (now != null) append("\nNow   ${clock.format(Date(now.start))}–${clock.format(Date(now.end))}   ${now.title}")
 			if (next != null) append("\nNext  ${clock.format(Date(next.start))}   ${next.title}")
+			if (liveSources.size > 1 && liveSourceIdx > 0 && !liveOk) append("\nTrying another stream (${liveSourceIdx + 1}/${liveSources.size})…")
 			append("\n▲ ▼  change channel  ·  ${livePos + 1} / ${queue.size}")
 		}
 		banner.alpha = 1f

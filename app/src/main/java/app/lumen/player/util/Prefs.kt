@@ -222,6 +222,34 @@ class Prefs(context: Context) {
 		get() = sp.getStringSet("live_favorites", emptySet())?.toSet() ?: emptySet()
 		set(value) = sp.edit { putStringSet("live_favorites", value) }
 
+	/** Settings › Live TV: also every channel of Li'Server's lists (when signed in to Li'Server). This TV only. */
+	var liveFromLiServer: Boolean
+		get() = bool("live_liserver", true)
+		set(value) = putBool("live_liserver", value)
+
+	/** When this TV last tried to fetch Li'Server's channel list (ms; 0 = never: fetched at once). */
+	var liveLiTried: Long
+		get() = sp.getLong("live_liserver_tried", 0L)
+		set(value) = sp.edit { putLong("live_liserver_tried", value) }
+
+	/** Where this TV tells Li'Server which of its streams played (from its channel list; null = not known yet). */
+	var liveLiReport: String?
+		get() = str("live_liserver_report")
+		set(value) = putStr("live_liserver_report", value)
+
+	/** The stream that last played, per channel key, tried first next time (this TV only). */
+	fun liveGoodSource(channelKey: String): String? =
+		runCatching { JSONObject(str("live_good_src") ?: "{}").optString(channelKey).takeIf { it.isNotBlank() } }.getOrNull()
+
+	fun setLiveGoodSource(channelKey: String, url: String) {
+		val all = runCatching { JSONObject(str("live_good_src") ?: "{}") }.getOrDefault(JSONObject())
+		all.remove(channelKey)
+		all.put(channelKey, url)
+		// The newest 500 are kept (JSONObject keeps the order they were put in).
+		while (all.length() > 500) all.remove(all.keys().next())
+		putStr("live_good_src", all.toString())
+	}
+
 	/** The small download window at the bottom: just the speed (true) or the full card. */
 	var miniCollapsed: Boolean
 		get() = bool("ui_mini_collapsed", false)
@@ -465,6 +493,80 @@ class Prefs(context: Context) {
 	var cloudRemoteDevice: String
 		get() = str(profileKey("cloud_remote_device")).orEmpty()
 		set(value) = putStr(profileKey("cloud_remote_device"), value)
+
+	// Sharing your look and settings with everyone on your Li'Server, and trying someone else's (this TV, per user) --
+
+	/** true: this user's look and settings are shared on Li'Server (refreshed whenever they are saved). */
+	var cloudShareOn: Boolean
+		get() = bool(profileKey("cloud_share_on"), false)
+		set(value) = putBool(profileKey("cloud_share_on"), value)
+
+	/** When the shared copy was last sent (Li'Server's clock, seconds; 0 = never). */
+	var cloudSharedAt: Long
+		get() = sp.getLong(profileKey("cloud_shared_at"), 0L)
+		set(value) = sp.edit { putLong(profileKey("cloud_shared_at"), value) }
+
+	/** Someone's settings being tried now ({"id","name","saved"}), or null. Sync to Li'Server waits meanwhile. */
+	var cloudTrying: String?
+		get() = str(profileKey("cloud_trying"))
+		set(value) = putStr(profileKey("cloud_trying"), value)
+
+	/** This user's own settings ([exportSynced]) from before trying someone's, to go back to. */
+	var cloudTryBackup: String?
+		get() = str(profileKey("cloud_try_backup"))
+		set(value) = putStr(profileKey("cloud_try_backup"), value)
+
+	/**
+	 * A synced setting that may be shared with others: the look and how things behave, never anything personal
+	 * (sign-ins and servers are never synced at all; here also Live TV playlists and favourites, tracked shows).
+	 */
+	fun isShareableKey(key: String): Boolean {
+		if (!isSyncedKey(key)) return false
+		val at = key.lastIndexOf('@')
+		return if (at < 0) key !in SHARE_NEVER_TV else key.substring(0, at) !in SHARE_NEVER_ME
+	}
+
+	/** The look and settings others may try (same shape as [exportSynced]). */
+	fun exportShared(): JSONObject {
+		val all = exportSynced()
+		for ((part, never) in listOf("tv" to SHARE_NEVER_TV, "me" to SHARE_NEVER_ME)) {
+			val o = all.optJSONObject(part) ?: continue
+			never.forEach { o.remove(it) }
+		}
+		return all
+	}
+
+	/**
+	 * Takes someone's shared look and settings: only shareable keys change (missing ones go back to the default);
+	 * this user's personal ones (playlists, favourites, tracked shows) stay. Returns false when nothing changed.
+	 */
+	@Suppress("UNCHECKED_CAST")
+	fun importShared(o: JSONObject): Boolean {
+		val uid = str("user_id")
+		val wanted = linkedMapOf<String, Any>()
+		o.optJSONObject("tv")?.let { tv ->
+			tv.keys().forEach { key -> if (isTvSyncKey(key) && key !in SHARE_NEVER_TV) decodeValue(tv.opt(key))?.let { wanted[key] = it } }
+		}
+		if (uid != null) o.optJSONObject("me")?.let { me ->
+			me.keys().forEach { key -> if (isMeSyncKey(key) && key !in SHARE_NEVER_ME) decodeValue(me.opt(key))?.let { wanted["$key@$uid"] = it } }
+		}
+		val current = sp.all.filter { (key, value) -> value != null && isShareableKey(key) }
+		if (current == wanted) return false
+		sp.edit(commit = true) {
+			current.keys.filter { it !in wanted }.forEach { remove(it) }
+			wanted.forEach { (key, value) ->
+				when (value) {
+					is Boolean -> putBoolean(key, value)
+					is Int -> putInt(key, value)
+					is Long -> putLong(key, value)
+					is Float -> putFloat(key, value)
+					is String -> putString(key, value)
+					is Set<*> -> putStringSet(key, value as Set<String>)
+				}
+			}
+		}
+		return true
+	}
 
 	/** How many settings travel (for the Cloud section). */
 	fun syncedCount(): Int = exportSynced().let { (it.optJSONObject("tv")?.length() ?: 0) + (it.optJSONObject("me")?.length() ?: 0) }
@@ -857,6 +959,9 @@ class Prefs(context: Context) {
 			"tracked_series", "untracked_series", "live_playlists", "home_row_order",
 		)
 		private val SYNC_ME_PREFIXES = listOf("lib_sort:", "lib_filter:", "home_sort:")
+		/** Synced but personal: never in a shared copy (your channel lists and favourites, the shows you follow). */
+		private val SHARE_NEVER_TV = setOf("live_source", "live_m3u", "live_epg", "live_playlists", "live_defaults_v", "live_favorites", "live_group")
+		private val SHARE_NEVER_ME = setOf("tracked_series", "untracked_series", "live_playlists")
 		private val SHARED_LISERVER_KEYS = listOf("liserver_user", "liserver_pass", "liserver_cookies", "liserver_csrf", "liserver_auto_login")
 		const val DEFAULT_SERVER = "http://lolish.no-ip.com:8096"
 		const val DEFAULT_LISERVER = "https://lolish.no-ip.com:5000/"

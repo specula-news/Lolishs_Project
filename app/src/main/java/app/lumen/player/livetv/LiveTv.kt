@@ -3,6 +3,8 @@ package app.lumen.player.livetv
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.JsonReader
+import android.util.JsonToken
 import android.util.Xml
 import app.lumen.player.util.Prefs
 import kotlinx.coroutines.Dispatchers
@@ -40,9 +42,21 @@ object LiveTv {
 		val headers: Map<String, String> = emptyMap(),
 		val epgId: String? = null,
 		val jellyfinId: String? = null,
-		/** The playlist it comes from (null for Jellyfin channels). */
+		/** The playlist it comes from (null for Jellyfin channels; [LISERVER] for Li'Server's list). */
 		val playlistId: String? = null,
-	)
+		/** tvg-id from the playlist: the same channel in other lists is known by it. */
+		val tvgId: String? = null,
+		/** Other streams of this same channel (from other lists), tried when [url] doesn't play. */
+		val extra: List<Source> = emptyList(),
+		/** [url] comes from Li'Server's list (so Li'Server is told whether it played). */
+		val fromLiServer: Boolean = false,
+	) {
+		/** Every stream of the channel, [url] first. */
+		fun sources(): List<Source> = (url?.let { listOf(Source(it, headers, fromLiServer)) } ?: emptyList()) + extra
+	}
+
+	/** One stream of a channel. [report]: it comes from Li'Server's list, which wants to hear whether it played. */
+	data class Source(val url: String, val headers: Map<String, String> = emptyMap(), val report: Boolean = false)
 
 	/**
 	 * A channel list. [shared]: everyone on this TV sees it (the default); otherwise only the user
@@ -64,8 +78,12 @@ object LiveTv {
 
 	data class Program(val start: Long, val end: Long, val title: String, val description: String?, val subtitle: String?)
 
-	/** What the player switches between with ▲ ▼ / CH+ CH−. [source] is a stream address or "jf:<channel id>". */
-	data class Entry(val key: String, val title: String, val source: String, val headers: Map<String, String>)
+	/**
+	 * What the player switches between with ▲ ▼ / CH+ CH−. [source] is a stream address or "jf:<channel id>";
+	 * [sources]: every stream of the channel (the player tries the next when one doesn't play).
+	 */
+	data class Entry(val key: String, val title: String, val source: String, val headers: Map<String, String>,
+		val sources: List<Source> = emptyList())
 
 	@Volatile var playlist: List<Channel> = emptyList()
 		private set
@@ -131,6 +149,223 @@ object LiveTv {
 
 	fun setJellyfinPrograms(key: String, programs: List<Program>) {
 		if (programs.isNotEmpty()) jellyfinGuide[key] = programs
+	}
+
+	// Li'Server's lists ---------------------------------------------------------------------------
+
+	/** The playlist id of Li'Server's channels (all the lists saved on Li'Server, each channel once). */
+	const val LISERVER = "liserver"
+
+	/** Li'Server's channels are used: switched on (the default) and signed in to Li'Server. */
+	fun liServerOn(prefs: Prefs): Boolean = prefs.liveFromLiServer && prefs.liServerUser != null
+
+	private fun liFile(context: Context) = File(dir(context), "liserver.json")
+
+	/**
+	 * Reads Li'Server's channel list (channels.json?unique=1, ~5 MB) as a stream: channels, its guide links and where
+	 * to say which streams played. An older Li'Server's list (no "sources") gives one stream per channel.
+	 */
+	private fun parseLiServer(file: File): Triple<List<Channel>, String?, String?> {
+		val out = ArrayList<Channel>()
+		val epg = ArrayList<String>()
+		var report: String? = null
+		JsonReader(file.bufferedReader(Charsets.UTF_8)).use { r ->
+			r.beginObject()
+			while (r.hasNext()) {
+				when (r.nextName()) {
+					"channels" -> {
+						r.beginArray()
+						while (r.hasNext()) readLiChannel(r, out.size)?.let { out += it }
+						r.endArray()
+					}
+					"epg" -> {
+						r.beginArray()
+						while (r.hasNext()) { val v = stringOrNull(r); if (v != null && v.startsWith("http", ignoreCase = true)) epg += v }
+						r.endArray()
+					}
+					"report" -> report = stringOrNull(r)?.takeIf { it.startsWith("http", ignoreCase = true) }
+					else -> r.skipValue()
+				}
+			}
+			r.endObject()
+		}
+		return Triple(out, epg.takeIf { it.isNotEmpty() }?.joinToString(","), report)
+	}
+
+	private fun stringOrNull(r: JsonReader): String? =
+		if (r.peek() == JsonToken.NULL) { r.nextNull(); null } else if (r.peek() == JsonToken.STRING || r.peek() == JsonToken.NUMBER) r.nextString() else { r.skipValue(); null }
+
+	private fun headersOf(ua: String?, ref: String?): Map<String, String> {
+		if (ua.isNullOrBlank() && ref.isNullOrBlank()) return emptyMap()
+		val h = HashMap<String, String>()
+		if (!ua.isNullOrBlank()) h["User-Agent"] = ua
+		if (!ref.isNullOrBlank()) h["Referer"] = ref
+		return h
+	}
+
+	private fun readLiChannel(r: JsonReader, index: Int): Channel? {
+		var key: String? = null; var name: String? = null; var logo: String? = null; var group: String? = null
+		var tvgId: String? = null; var tvgName: String? = null; var chno: String? = null; var n: String? = null
+		var url: String? = null; var ua: String? = null; var ref: String? = null
+		val sources = ArrayList<Source>()
+		r.beginObject()
+		while (r.hasNext()) {
+			when (r.nextName()) {
+				"key" -> key = stringOrNull(r)
+				"name" -> name = stringOrNull(r)
+				"logo" -> logo = stringOrNull(r)
+				"group" -> group = stringOrNull(r)
+				"tvg_id" -> tvgId = stringOrNull(r)
+				"tvg_name" -> tvgName = stringOrNull(r)
+				"chno" -> chno = stringOrNull(r)
+				"n" -> n = stringOrNull(r)
+				"url" -> url = stringOrNull(r)
+				"ua" -> ua = stringOrNull(r)
+				"ref" -> ref = stringOrNull(r)
+				"sources" -> {
+					r.beginArray()
+					while (r.hasNext()) {
+						var su: String? = null; var sua: String? = null; var sref: String? = null
+						r.beginObject()
+						while (r.hasNext()) {
+							when (r.nextName()) {
+								"url" -> su = stringOrNull(r)
+								"ua" -> sua = stringOrNull(r)
+								"ref" -> sref = stringOrNull(r)
+								else -> r.skipValue()
+							}
+						}
+						r.endObject()
+						if (!su.isNullOrBlank()) sources += Source(su, headersOf(sua, sref), report = true)
+					}
+					r.endArray()
+				}
+				else -> r.skipValue()
+			}
+		}
+		r.endObject()
+		val all = if (sources.isNotEmpty()) sources else url?.takeIf { it.isNotBlank() }?.let { listOf(Source(it, headersOf(ua, ref), report = true)) } ?: return null
+		val first = all.first()
+		val title = name?.takeIf { it.isNotBlank() } ?: "Channel ${index + 1}"
+		return Channel(
+			key = "li:" + (key?.takeIf { it.isNotBlank() } ?: (tvgId ?: title).lowercase(Locale.ROOT)),
+			name = title,
+			number = chno?.takeIf { it.isNotBlank() } ?: n ?: (index + 1).toString(),
+			logo = logo?.takeIf { it.startsWith("http", ignoreCase = true) },
+			group = group?.takeIf { it.isNotBlank() },
+			url = first.url,
+			headers = first.headers,
+			epgId = tvgId?.takeIf { it.isNotBlank() } ?: tvgName?.takeIf { it.isNotBlank() },
+			playlistId = LISERVER,
+			tvgId = tvgId?.takeIf { it.isNotBlank() },
+			extra = all.drop(1),
+			fromLiServer = true,
+		)
+	}
+
+	/** Downloads Li'Server's list of all its channels (signed in); keeps the last copy when it fails. */
+	private suspend fun downloadLiServer(context: Context, prefs: Prefs) {
+		val api = app.lumen.player.liserver.LiServerApi(prefs)
+		val link = api.liveTvChannelsLink()
+		val tmp = File(dir(context), "liserver.json.part")
+		try {
+			api.downloadTo(link, tmp)
+			// Readable before it replaces the last good copy.
+			parseLiServer(tmp).first.ifEmpty { throw IOException("no channels") }
+			if (!tmp.renameTo(liFile(context))) {
+				liFile(context).delete()
+				if (!tmp.renameTo(liFile(context))) throw IOException("couldn't keep the list")
+			}
+		} finally {
+			tmp.delete()
+		}
+	}
+
+	/** The same channel, wherever it comes from: its tvg-id, else its name (and group). See [mergeSame]. */
+	fun cleanName(value: String?): String {
+		val s = (value ?: "").lowercase(Locale.ROOT).replace(NOISE, " ")
+		val b = StringBuilder(s.length)
+		for (c in s) if (Character.isLetterOrDigit(c)) b.append(c)
+		return b.toString()
+	}
+
+	private val NOISE = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|\\b(?:hd|fhd|uhd|sd|4k|8k|hevc|h\\.?26[45]|\\d{3,4}[pi]|backup|alt|geo-?blocked|not 24/7)\\b")
+
+	private fun idOf(channel: Channel): String? =
+		channel.tvgId?.lowercase(Locale.ROOT)?.substringBefore('@')?.trim()?.takeIf { it.isNotEmpty() }
+
+	/**
+	 * One entry per channel: the same channel in several lists (yours and Li'Server's) is shown once, with the other
+	 * lists' streams as [Channel.extra]. Known by tvg-id; without one by its cleaned name, which joins a tvg-id channel
+	 * only when that name belongs to one channel (TV 2 in Norway and in Denmark stay two), else name + group.
+	 */
+	fun mergeSame(all: List<Channel>): List<Channel> {
+		if (all.size < 2) return all
+		val nameIds = HashMap<String, MutableSet<String>>()
+		for (c in all) {
+			val id = idOf(c) ?: continue
+			val name = cleanName(c.name)
+			if (name.isNotEmpty()) nameIds.getOrPut(name) { HashSet() }.add(id)
+		}
+		val order = ArrayList<String>()
+		val first = HashMap<String, Channel>()
+		val more = HashMap<String, MutableList<Source>>()
+		val logos = HashMap<String, String>()
+		val seenUrls = HashMap<String, MutableSet<String>>()
+		for (c in all) {
+			val id = idOf(c)
+			val name = cleanName(c.name)
+			val key = when {
+				id != null -> "id:$id"
+				name.isNotEmpty() && nameIds[name]?.size == 1 -> "id:" + nameIds.getValue(name).first()
+				name.isNotEmpty() -> "nm:$name|" + cleanName(c.group)
+				else -> "url:" + (c.url ?: c.key)
+			}
+			val head = first[key]
+			if (head == null) {
+				first[key] = c
+				order += key
+				seenUrls[key] = c.sources().map { it.url }.toHashSet()
+				continue
+			}
+			if (head.logo == null && c.logo != null && key !in logos) logos[key] = c.logo
+			val urls = seenUrls.getValue(key)
+			val list = more.getOrPut(key) { ArrayList() }
+			for (src in c.sources()) if (urls.add(src.url)) list += src
+		}
+		return order.map { key ->
+			val c = first.getValue(key)
+			val added = more[key]
+			if (added.isNullOrEmpty() && key !in logos) c else c.copy(extra = c.extra + added.orEmpty(), logo = c.logo ?: logos[key])
+		}
+	}
+
+	// Telling Li'Server which streams play ----------------------------------------------------------
+
+	private val reports = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, Boolean>>()
+	@Volatile private var reportScheduled = false
+
+	/** The player says whether a stream of Li'Server's list played; sent in a batch a little later (best-effort). */
+	fun report(context: Context, source: Source, ok: Boolean) {
+		if (!source.report) return
+		reports += source.url to ok
+		if (reportScheduled) return
+		reportScheduled = true
+		val appContext = context.applicationContext
+		main.postDelayed({
+			reportScheduled = false
+			val prefs = Prefs(appContext)
+			val link = prefs.liveLiReport ?: run { reports.clear(); return@postDelayed }
+			val items = org.json.JSONArray()
+			while (items.length() < 50) {
+				val (url, played) = reports.poll() ?: break
+				items.put(JSONObject().put("url", url).put("ok", played))
+			}
+			if (items.length() == 0) return@postDelayed
+			Thread {
+				runCatching { app.lumen.player.liserver.LiServerApi(prefs).postJson(link, JSONObject().put("items", items)) }
+			}.apply { isDaemon = true; name = "live-report" }.start()
+		}, 5_000L)
 	}
 
 	// Playlists ----------------------------------------------------------------------------------
@@ -209,8 +444,10 @@ object LiveTv {
 
 	/** Time for the next automatic update (Settings › Live TV › Update the guide; every day by default). */
 	fun due(prefs: Prefs): Boolean {
+		// Li'Server's list was never fetched on this TV (just switched on, or just signed in): now.
+		if (liServerOn(prefs) && prefs.liveLiTried == 0L) return true
 		val hours = prefs.liveGuideHours
-		if (hours <= 0 || playlists(prefs).isEmpty()) return false
+		if (hours <= 0 || (playlists(prefs).isEmpty() && !liServerOn(prefs))) return false
 		return System.currentTimeMillis() - prefs.liveUpdated >= hours * 3_600_000L
 	}
 
@@ -221,7 +458,8 @@ object LiveTv {
 	/** Reads what was saved last time (quick) for the user's playlists; off the main thread. */
 	suspend fun loadSaved(context: Context, prefs: Prefs) = withContext(Dispatchers.IO) {
 		val lists = playlists(prefs)
-		val ids = lists.map { it.id }.toSet()
+		val li = liServerOn(prefs)
+		val ids = lists.map { it.id }.toSet() + (if (li) setOf(LISERVER) else emptySet())
 		if (loaded && ids == loadedIds) return@withContext
 		// The copy saved before several playlists were possible.
 		File(dir(context), "playlist.m3u").takeIf { it.exists() }?.let { old ->
@@ -239,7 +477,15 @@ object LiveTv {
 				}
 			}
 		}
-		playlist = channels
+		if (li) liFile(context).takeIf { it.exists() }?.let { file ->
+			runCatching {
+				val (found, epg, report) = parseLiServer(file)
+				channels += found
+				epg?.let { epgs[LISERVER] = it }
+				report?.let { prefs.liveLiReport = it }
+			}
+		}
+		playlist = mergeSame(channels)
 		epgInPlaylists = epgs
 		loadedIds = ids
 		if (!loaded) {
@@ -257,7 +503,8 @@ object LiveTv {
 	 */
 	suspend fun refresh(context: Context, prefs: Prefs): String = withContext(Dispatchers.IO) {
 		val lists = playlists(prefs)
-		if (lists.isEmpty()) throw IOException("Add a playlist first")
+		val li = liServerOn(prefs)
+		if (lists.isEmpty() && !li) throw IOException("Add a playlist first")
 		if (refreshing) throw IOException("Already updating")
 		refreshing = true
 		changed()
@@ -279,25 +526,45 @@ object LiveTv {
 				perList[list] = found
 				epg?.let { epgs[list.id] = it }
 			}
+			// Li'Server: every channel of all the lists saved there, each with its backup streams.
+			var liCount = 0
+			if (li) {
+				runCatching { downloadLiServer(context, prefs) }
+					.onFailure { problems += "Li'Server: ${it.message ?: it.javaClass.simpleName}" }
+				prefs.liveLiTried = System.currentTimeMillis()
+				liFile(context).takeIf { it.exists() }?.let { file ->
+					runCatching { parseLiServer(file) }.getOrNull()?.let { (found, epg, report) ->
+						channels += found
+						liCount = found.size
+						epg?.let { epgs[LISERVER] = it }
+						report?.let { prefs.liveLiReport = it }
+						perList[Playlist(LISERVER, "Li'Server", "", epg, shared = false)] = found
+					}
+				}
+			}
 			if (channels.isEmpty()) throw IOException(problems.joinToString("; ").ifBlank { "No channels in the playlists" })
-			playlist = channels
+			val shown = mergeSame(channels)
+			playlist = shown
 			epgInPlaylists = epgs
-			loadedIds = lists.map { it.id }.toSet()
+			loadedIds = lists.map { it.id }.toSet() + (if (li) setOf(LISERVER) else emptySet())
 			changed()
 
-			// The guides: each playlist's own link, or the one it names itself.
+			// The guides: each playlist's own link, or the one it names itself — each link read once, for every
+			// channel shown (a channel found in several lists gets the guide of any of them).
 			val merged = HashMap<String, MutableList<Program>>()
 			var guideLinks = 0
 			var guideFailures = 0
-			perList.forEach { (list, listChannels) ->
-				val links = (list.epg?.takeIf { it.isNotBlank() } ?: epgs[list.id]).orEmpty()
+			val links = LinkedHashSet<String>()
+			perList.forEach { (list, _) ->
+				(list.epg?.takeIf { it.isNotBlank() } ?: epgs[list.id]).orEmpty()
 					.split(',', ' ', '\n').map { it.trim() }.filter { it.startsWith("http", ignoreCase = true) }
-				for (link in links) {
-					guideLinks++
-					runCatching { readGuideFrom(context, link, listChannels) }
-						.onSuccess { part -> part.forEach { (key, programs) -> merged.getOrPut(key) { mutableListOf() }.addAll(programs) } }
-						.onFailure { guideFailures++; problems += "${list.name} guide: ${it.message ?: it.javaClass.simpleName}" }
-				}
+					.forEach { links += it }
+			}
+			for (link in links) {
+				guideLinks++
+				runCatching { readGuideFrom(context, link, shown) }
+					.onSuccess { part -> part.forEach { (key, programs) -> merged.getOrPut(key) { mutableListOf() }.addAll(programs) } }
+					.onFailure { guideFailures++; problems += "guide ${runCatching { URL(link).host }.getOrDefault(link.take(30))}: ${it.message ?: it.javaClass.simpleName}" }
 			}
 			if (merged.isNotEmpty() || (guideLinks > 0 && guideFailures == 0)) {
 				val sorted = merged.mapValues { (_, programs) -> programs.distinctBy { it.start }.sortedBy { it.start } }
@@ -308,8 +575,10 @@ object LiveTv {
 			prefs.liveUpdated = System.currentTimeMillis()
 			changed()
 			buildString {
-				append("${channels.size} channels")
-				if (lists.size > 1) append(" in ${lists.size} playlists")
+				append("${shown.size} channels")
+				val sources = lists.size + if (liCount > 0) 1 else 0
+				if (sources > 1) append(" in $sources playlists")
+				if (liCount > 0) append(" (Li'Server: $liCount)")
 				append(if (guideLinks == 0) " · no guide link" else " · guide for ${guide.size}")
 				lastError?.let { append(" · ").append(it) }
 			}
@@ -408,6 +677,7 @@ object LiveTv {
 						headers = headers.toMap(),
 						epgId = tvgId ?: extinf?.let { attr(it, "tvg-name") }?.takeIf { it.isNotBlank() },
 						playlistId = list?.id,
+						tvgId = tvgId,
 					)
 					info = null
 				}

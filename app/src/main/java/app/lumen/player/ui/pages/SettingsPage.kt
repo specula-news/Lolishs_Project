@@ -292,7 +292,12 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			}
 		}
 		b.header("Your settings")
-		b.action("Cloud (Li'Server)", "Your settings in your Li'Server account, for every TV and app", if (prefs.settingsOnLiServer) "Syncing" else "Off") {
+		b.action("Cloud (Li'Server)", "Your settings in your Li'Server account, for every TV and app",
+			when {
+				prefs.cloudTrying != null -> "Trying settings"
+				prefs.settingsOnLiServer -> "Syncing"
+				else -> "Off"
+			}) {
 			showSection(Section.CLOUD, focusList = true)
 		}
 	}
@@ -319,6 +324,15 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 	private fun buildCloud(b: PanelBuilder) {
 		val who = prefs.liServerUser
 		val serverHost = runCatching { android.net.Uri.parse(prefs.liServerUrl).host }.getOrNull().orEmpty()
+		val tryingNow = app.lumen.player.util.SettingsSync.tryingInfo(prefs)
+		if (tryingNow != null) {
+			// Someone's settings are being tried: first thing on the page, with the way back.
+			val (name, saved) = tryingNow
+			b.header("Trying someone's settings")
+			b.action("Trying $name's settings", "Shared ${cloudTime(saved * 1000L, "earlier")}. Yours are kept, and nothing is synced until you choose", "Now") {}
+			b.action("Go back to my own settings", "Your settings come back exactly as they were") { goBackToOwn() }
+			b.action("Keep these as my own", "They replace yours${if (prefs.settingsOnLiServer) " (and are saved to Li'Server)" else ""}") { keepTried() }
+		}
 		b.header("Account")
 		b.action("Account", "Your Li'Server sign-in (OK: change it)", who?.let { "$it on ${serverHost.ifBlank { "Li'Server" }}" } ?: "Not signed in to Li'Server") {
 			showSection(Section.LISERVER, focusList = true)
@@ -349,12 +363,100 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		}
 		b.action("Load from cloud", "Li'Server's copy replaces this TV's settings (asks first)") { loadFromCloud() }
 		b.action("Sync all my apps now", "Lolflix, LolTube and Loltab: each saves its changes, or takes a newer copy") { syncAllApps() }
+		b.header("Share with others on Li'Server")
+		b.stepper(
+			"Share my settings",
+			"Everyone with an account on your Li'Server can try your look and settings, and go back to theirs",
+			value = { if (prefs.cloudShareOn) "On" else "Off" },
+		) { _, _ -> setSharing(!prefs.cloudShareOn) }
+		val sharedRow = b.action("Shared", "Updated each time your settings are saved", if (prefs.cloudShareOn) cloudTime(prefs.cloudSharedAt * 1000L, "Not yet") else "Not shared") {}
+		b.action("Try someone's settings", "See how others set up Lolflix. Yours are kept: you can go back") { pickShared() }
+		b.note("Never shared: sign-ins, passwords, servers, your Live TV lists and favourites, the shows you follow, this TV's player choices.")
 		// The newest copy on Li'Server, asked now (the row above shows the last one seen until the answer comes).
 		if (who != null) host.lifecycleScope.launch {
 			val info = runCatching { app.lumen.player.util.SettingsSync.remoteInfo(prefs) }
 			if (current != Section.CLOUD || !remoteRow.isAttachedToWindow) return@launch
 			info.onSuccess { setRowValue(remoteRow, cloudCopy(it?.first ?: 0L, it?.second.orEmpty(), "None yet")) }
 				.onFailure { setRowValue(remoteRow, it.message?.take(40) ?: "Can't reach Li'Server") }
+			// Whether Li'Server still has your shared copy (and since when).
+			val state = runCatching { app.lumen.player.liserver.LiServerApi(prefs).shareState(app.lumen.player.util.SettingsSync.APP) }.getOrNull()
+			if (state != null && current == Section.CLOUD && sharedRow.isAttachedToWindow) {
+				if (state.shared && state.saved > 0L) prefs.cloudSharedAt = state.saved
+				setRowValue(sharedRow, if (state.shared) "Since " + cloudTime(state.saved * 1000L) else "Not shared")
+			}
+		}
+	}
+
+	private fun setSharing(on: Boolean) {
+		if (!liServerReady()) return
+		if (on && prefs.cloudTrying != null) {
+			host.toast("Go back to your own settings or keep these first")
+			return
+		}
+		host.lifecycleScope.launch {
+			runCatching { app.lumen.player.util.SettingsSync.setSharing(prefs, on) }
+				.onSuccess { host.toast(if (on) "Your look and settings are shared on Li'Server" else "No longer shared") }
+				.onFailure { host.toast(it.message ?: "Couldn't reach Li'Server") }
+			if (current == Section.CLOUD) showSection(Section.CLOUD, focusList = true)
+		}
+	}
+
+	/** Others' shared settings, newest first: one is tried after a question (yours are kept to go back to). */
+	private fun pickShared() {
+		if (!liServerReady()) return
+		if (prefs.cloudTrying != null) {
+			host.toast("Go back to your own settings or keep these first")
+			return
+		}
+		host.lifecycleScope.launch {
+			val copies = runCatching { app.lumen.player.liserver.LiServerApi(prefs).sharedCopies(app.lumen.player.util.SettingsSync.APP) }
+			copies.exceptionOrNull()?.let {
+				host.toast(it.message ?: "Couldn't reach Li'Server")
+				return@launch
+			}
+			val others = copies.getOrDefault(emptyList()).filter { !it.mine }
+			if (others.isEmpty()) {
+				host.toast("Nobody shares their Lolflix settings yet")
+				return@launch
+			}
+			val labels = others.map { "${it.name}  ·  ${cloudTime(it.saved * 1000L, "")}  ·  ${it.keys} settings" }
+			android.app.AlertDialog.Builder(host)
+				.setTitle("Try someone's settings")
+				.setItems(labels.toTypedArray()) { _, which ->
+					val copy = others[which]
+					Dialogs.confirm(
+						host,
+						"Try ${copy.name}'s settings?",
+						"Their look and settings are used on this TV now. Yours are kept: Settings › Cloud › Go back to my own settings. " +
+							"Nothing is synced meanwhile. Sign-ins, servers, your channel lists and the shows you follow stay as they are.",
+						"Try them",
+					) { tryShared(copy) }
+				}
+				.setNegativeButton("Cancel", null)
+				.show()
+		}
+	}
+
+	private fun tryShared(copy: app.lumen.player.liserver.LiSharedCopy) {
+		host.lifecycleScope.launch {
+			runCatching { app.lumen.player.util.SettingsSync.tryShared(prefs, copy.id) }
+				.onSuccess { changed ->
+					if (changed) host.restart(openPage = "settings") else host.toast("${copy.name}'s settings are the same as yours")
+				}
+				.onFailure { host.toast(it.message ?: "Couldn't load them") }
+		}
+	}
+
+	private fun goBackToOwn() {
+		if (app.lumen.player.util.SettingsSync.goBack(prefs)) host.restart(openPage = "settings")
+		else showSection(Section.CLOUD, focusList = true)
+	}
+
+	private fun keepTried() {
+		host.lifecycleScope.launch {
+			app.lumen.player.util.SettingsSync.keepTried(prefs)
+			host.toast("These are your settings now")
+			if (current == Section.CLOUD) showSection(Section.CLOUD, focusList = true)
 		}
 	}
 
@@ -412,6 +514,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 							host.restart(openPage = "settings")
 							return@onSuccess
 						}
+						"trying" -> host.toast("Not synced here while you try someone's settings · LolTube and Loltab sync")
 						else -> host.toast("Already the same · LolTube and Loltab sync too")
 					}
 					if (current == Section.CLOUD) showSection(Section.CLOUD, focusList = true)
@@ -698,6 +801,17 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				app.lumen.player.ui.LiveTvSetup.edit(host, list) { again() }
 			}
 		}
+		val liCount = live.playlist.count { it.playlistId == app.lumen.player.livetv.LiveTv.LISERVER }
+		b.toggle(
+			"Li'Server's channels",
+			if (prefs.liServerUser == null) "Every channel of all the lists saved on Li'Server — sign in to Li'Server first"
+			else "Every channel of all the lists saved on Li'Server${if (liCount > 0) " ($liCount)" else ""}. A channel that doesn't play tries its other streams",
+			isOn = { prefs.liveFromLiServer },
+		) {
+			prefs.liveFromLiServer = it
+			if (it) prefs.liveLiTried = 0L
+			host.refreshLiveTvIfDue()
+		}
 		b.action("Add a playlist from your phone", "Scan a QR code and paste the playlist and guide links on the phone — the easy way") {
 			app.lumen.player.ui.LiveTvSetup.fromPhone(host) { again() }
 		}
@@ -724,7 +838,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				(live.lastError?.let { "  ·  $it" } ?: "")
 		}
 		b.action("Update now", last) {
-			if (lists.isEmpty()) host.toast("Add a playlist first") else app.lumen.player.ui.LiveTvSetup.update(host) { again() }
+			if (lists.isEmpty() && !live.liServerOn(prefs)) host.toast("Add a playlist first") else app.lumen.player.ui.LiveTvSetup.update(host) { again() }
 		}
 		b.header("Watching")
 		b.stepper("Player for Live TV", "ExoPlayer starts fastest; VLC plays almost any stream", value = { if (prefs.livePlayer == 1) "VLC" else "ExoPlayer" }) { _, _ ->
