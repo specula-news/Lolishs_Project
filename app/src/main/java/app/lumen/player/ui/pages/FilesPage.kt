@@ -6,16 +6,19 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.text.format.Formatter
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -27,6 +30,7 @@ import app.lumen.player.files.FileItem
 import app.lumen.player.files.FileQueue
 import app.lumen.player.files.FilesStore
 import app.lumen.player.files.NetBrowser
+import app.lumen.player.files.NetScanner
 import app.lumen.player.files.Place
 import app.lumen.player.ui.Dialogs
 import app.lumen.player.ui.MainActivity
@@ -34,9 +38,12 @@ import app.lumen.player.ui.Pills
 import app.lumen.player.ui.PlayerActivity
 import app.lumen.player.ui.TvRecyclerView
 import app.lumen.player.ui.TvScrollView
+import app.lumen.player.util.Reports
 import app.lumen.player.util.Ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -64,7 +71,40 @@ class FilesPage(host: MainActivity) : Page(host) {
 		val name: String get() = path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
 	}
 
-	private data class Entry(val name: String, val isDir: Boolean, val path: String, val size: Long, val modified: Long)
+	private data class Entry(
+		val name: String,
+		val isDir: Boolean,
+		val path: String,
+		val size: Long,
+		val modified: Long,
+		/** A computer found by Scan the network (path "smb://host"). */
+		val computer: Boolean = false,
+		val sub: String = "",
+	)
+
+	/** A computer the scan found: its address (empty when only its name is known) and its name (empty until known). */
+	private class Computer(val ip: String, var name: String) {
+		val host: String get() = ip.ifEmpty { name }
+		val label: String get() = name.ifBlank { ip }
+	}
+
+	private val computers = mutableListOf<Computer>()
+	private var scanJob: Job? = null
+	private var stopDiscovery: (() -> Unit)? = null
+	private var scanning = false
+	/** The right side shows the scan's computers. */
+	private var inScan = false
+	/** The folder on the right was reached from the scan (BACK at its top goes back to the computers). */
+	private var fromScan = false
+	private var scanNote = ""
+
+	/** Folders seen in this visit to Files, shown at once when you come back to them (and then brought up to date). */
+	private data class Listing(val entries: List<Entry>, val subs: List<String>)
+	private val cache = object : LinkedHashMap<String, Listing>(16, 0.75f, true) {
+		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Listing>?): Boolean = size > 40
+	}
+	/** How long folders took to open, for the report Li'Server gets (no folder or file names). */
+	private val timings = ArrayList<String>()
 
 	private var loc: Loc? = null
 	private var entries: List<Entry> = emptyList()
@@ -79,6 +119,10 @@ class FilesPage(host: MainActivity) : Page(host) {
 	override val view: View = root
 
 	private val status = text("", 12.5f, R.attr.lumenText3)
+	private val spinner = ProgressBar(host).apply {
+		isIndeterminate = true
+		visibility = View.GONE
+	}
 	private val sideScroll = TvScrollView(host)
 	private val side = LinearLayout(host).apply {
 		orientation = LinearLayout.VERTICAL
@@ -112,6 +156,7 @@ class FilesPage(host: MainActivity) : Page(host) {
 			gravity = Gravity.CENTER_VERTICAL
 		}
 		header.addView(host.cards.heading("Files", null, 30f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+		header.addView(spinner, LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)).apply { marginEnd = Ui.dp(host, 8) })
 		header.addView(status)
 		root.addView(header)
 
@@ -141,16 +186,28 @@ class FilesPage(host: MainActivity) : Page(host) {
 	override fun onShow() {
 		lastAccess = accessState()
 		buildSide()
-		if (loc == null) {
+		if (loc == null && !inScan) {
 			pathText.text = ""
 			showMessage("Pick a place on the left: this TV, a USB drive, a network share or a saved place.")
+		}
+		// Shares saved here: start VLC and look their servers up now, so the first one opens quickly.
+		val shares = FilesStore.places(prefs).filter { it.isNetwork }
+		if (shares.isNotEmpty()) {
+			shares.forEach { FilesStore.learnAddress(FilesStore.host(it.path)) }
+			val browser = net ?: NetBrowser(host).also { net = it }
+			host.lifecycleScope.launch(Dispatchers.IO) { browser.warm() }
 		}
 	}
 
 	override fun onHide() {
+		stopScan()
 		loadJob?.cancel()
 		net?.release()
 		net = null
+		cache.clear()
+		if (timings.isNotEmpty() || scanNote.isNotEmpty()) {
+			Reports.send(prefs, "files-speed", "run", mapOf("openings" to timings.takeLast(30).joinToString("; "), "scan" to scanNote))
+		}
 	}
 
 	override fun onReturn() {
@@ -180,7 +237,14 @@ class FilesPage(host: MainActivity) : Page(host) {
 
 	override fun onBack(): Boolean {
 		val l = loc ?: return false
-		if (l.path.trimEnd('/') == l.root.trimEnd('/')) return false
+		if (l.path.trimEnd('/') == l.root.trimEnd('/')) {
+			// A computer's shares, reached from the scan: back to the computers.
+			if (fromScan && computers.isNotEmpty()) {
+				showScan(focusPath = l.root)
+				return true
+			}
+			return false
+		}
 		up()
 		return true
 	}
@@ -215,6 +279,7 @@ class FilesPage(host: MainActivity) : Page(host) {
 				onClick = { allFilesIntent()?.let { runCatching { host.startActivity(it) } } })
 		}
 		section("Network")
+		sideRow(R.drawable.ic_search, "Scan the network", "Find computers with shared folders", onClick = { startScan() })
 		sideRow(R.drawable.ic_add, "Add a network share", "Like \\\\LI\\Torrent", onClick = { addShare() })
 		focusedLabel?.let { label ->
 			(0 until side.childCount).map { side.getChildAt(it) }.firstOrNull { it.contentDescription == label }?.requestFocus()
@@ -380,7 +445,13 @@ class FilesPage(host: MainActivity) : Page(host) {
 
 	// Browsing ----------------------------------------------------------------------------------------------
 
-	private fun open(l: Loc) {
+	/** [scan]: reached from the scan's computers (null: stays so while you're on the same computer). */
+	private fun open(l: Loc, scan: Boolean? = null) {
+		fromScan = scan ?: (fromScan && loc?.root.equals(l.root, ignoreCase = true))
+		if (inScan) {
+			inScan = false
+			spinner.visibility = View.GONE
+		}
 		loc = l
 		load()
 	}
@@ -396,6 +467,7 @@ class FilesPage(host: MainActivity) : Page(host) {
 
 	private fun load(focusName: String? = null) {
 		val l = loc ?: return
+		inScan = false
 		loadJob?.cancel()
 		pathText.text = if (l.network) "\\\\" + l.path.removePrefix("smb://").replace('/', '\\') else l.path
 		status.text = "Loading…"
@@ -408,12 +480,37 @@ class FilesPage(host: MainActivity) : Page(host) {
 				"Allow" to { askStoragePermission() })
 			return
 		}
+		if (l.network) FilesStore.learnAddress(l.host)
+		val key = cacheKey(l)
+		val cached = cache[key]
+		val started = SystemClock.elapsedRealtime()
+		var shownAt = -1L
+		if (cached != null) {
+			// Seen before in this visit: there at once, then brought up to date.
+			status.text = "Updating…"
+			subtitleNames = cached.subs
+			present(l, cached.entries, focusName, first = true)
+			shownAt = 0L
+		}
 		loadJob = host.lifecycleScope.launch {
-			val result: Pair<List<Entry>, String?> = if (l.network) loadNetwork(l) else loadLocal(l)
-			if (loc != l) return@launch
+			// A slow share: show what has come so far, while the rest comes in.
+			val partial: ((List<Entry>, List<String>) -> Unit)? = if (l.network && cached == null) fun(items: List<Entry>, subs: List<String>) {
+				if (loc == l && !inScan && items.isNotEmpty()) {
+					subtitleNames = subs
+					present(l, items, focusName, first = shownAt < 0)
+					if (shownAt < 0) shownAt = SystemClock.elapsedRealtime() - started
+				}
+			} else null
+			val result: Pair<List<Entry>, String?> = if (l.network) loadNetwork(l, partial) else loadLocal(l)
+			if (loc != l || inScan) return@launch
+			val took = SystemClock.elapsedRealtime() - started
 			status.text = ""
 			val error = result.second
 			if (error != null) {
+				if (cached != null && error != LOGIN) {
+					status.text = "Couldn't update this folder"
+					return@launch
+				}
 				entries = emptyList()
 				adapter.notifyDataSetChanged()
 				when (error) {
@@ -428,23 +525,59 @@ class FilesPage(host: MainActivity) : Page(host) {
 				}
 				return@launch
 			}
-			entries = result.first
-			adapter.notifyDataSetChanged()
-			if (entries.isEmpty()) {
-				val buttons = mutableListOf<Pair<String, () -> Unit>>()
-				if (l.path.trimEnd('/') != l.root.trimEnd('/')) buttons += "Up a folder" to { up() }
-				showMessage("No videos or folders here.", *buttons.toTypedArray())
-				return@launch
-			}
-			message.visibility = View.GONE
-			list.visibility = View.VISIBLE
-			val index = focusName?.let { name -> entries.indexOfFirst { it.name == name } }?.takeIf { it >= 0 } ?: 0
-			list.scrollToPosition(index)
-			list.post {
-				if (!root.hasFocus() || actions.hasFocus()) return@post          // pressed Refresh: stay there
-				(list.findViewHolderForAdapterPosition(index)?.itemView ?: list.getChildAt(0))?.requestFocus()
-			}
+			cache[key] = Listing(result.first, subtitleNames)
+			note(l, result.first.size, took, shownAt, cached != null)
+			if (cached != null && sameListing(cached.entries, result.first)) return@launch
+			present(l, result.first, focusName, first = shownAt < 0)
 		}
+	}
+
+	private fun cacheKey(l: Loc): String =
+		"${l.network}|${l.user}|" + if (l.network) l.path.trimEnd('/').lowercase(Locale.ROOT) else l.path.trimEnd('/')
+
+	private fun sameListing(a: List<Entry>, b: List<Entry>): Boolean =
+		a.size == b.size && a.indices.all { i -> a[i].name == b[i].name && a[i].isDir == b[i].isDir && a[i].size == b[i].size && a[i].modified == b[i].modified }
+
+	/** Shows [items] on the right. [first]: a folder just opened (the selection goes to it); otherwise an update that
+	 *  keeps the selection on the same name. */
+	private fun present(l: Loc?, items: List<Entry>, focusName: String?, first: Boolean) {
+		val rowFocused = list.hasFocus()
+		val keep = if (first) focusName else (focusedEntry()?.let { it.path } ?: focusName)
+		entries = items
+		adapter.notifyDataSetChanged()
+		if (items.isEmpty()) {
+			if (l == null) return
+			val buttons = mutableListOf<Pair<String, () -> Unit>>()
+			if (l.path.trimEnd('/') != l.root.trimEnd('/')) buttons += "Up a folder" to { up() }
+			showMessage("No videos or folders here.", *buttons.toTypedArray())
+			return
+		}
+		message.visibility = View.GONE
+		list.visibility = View.VISIBLE
+		val index = keep?.let { k -> items.indexOfFirst { it.name == k || it.path == k } }?.takeIf { it >= 0 } ?: 0
+		if (first || rowFocused) list.scrollToPosition(index)
+		list.post {
+			if (!first && !rowFocused) return@post
+			if (!root.hasFocus() || actions.hasFocus()) return@post          // pressed Refresh: stay there
+			(list.findViewHolderForAdapterPosition(index)?.itemView ?: list.getChildAt(0))?.requestFocus()
+		}
+	}
+
+	private fun focusedEntry(): Entry? {
+		val v = list.focusedChild ?: return null
+		return entries.getOrNull(list.getChildAdapterPosition(v))
+	}
+
+	private fun note(l: Loc, count: Int, took: Long, shownAt: Long, fromMemory: Boolean) {
+		val where = if (l.network) "share" else "TV"
+		val line = when {
+			fromMemory -> "$where folder ($count) shown at once from memory, updated in $took ms"
+			shownAt in 1 until took -> "$where folder ($count) first items after $shownAt ms, all in $took ms"
+			else -> "$where folder ($count) opened in $took ms"
+		}
+		Log.i("Files", line)
+		timings += line
+		if (timings.size > 60) timings.removeAt(0)
 	}
 
 	/** A share asked for another user: remember it for this place and for where you are. */
@@ -458,46 +591,238 @@ class FilesPage(host: MainActivity) : Page(host) {
 
 	private suspend fun loadLocal(l: Loc): Pair<List<Entry>, String?> = withContext(Dispatchers.IO) {
 		val dir = File(l.path)
-		val files = dir.listFiles()
-			?: return@withContext emptyList<Entry>() to "Couldn't open ${l.path}. If it's a USB drive, check that it is still plugged in."
+		val failed = "Couldn't open ${l.path}. If it's a USB drive, check that it is still plugged in."
 		val subs = mutableListOf<String>()
 		val out = mutableListOf<Entry>()
-		files.forEach { f ->
-			if (f.name.startsWith(".")) return@forEach
-			when {
-				f.isDirectory -> out += Entry(f.name, true, f.absolutePath, 0L, f.lastModified())
-				FilesStore.isVideo(f.name) -> out += Entry(f.name, false, f.absolutePath, f.length(), f.lastModified())
-				FilesStore.isSubtitle(f.name) -> subs += f.name
+		if (Build.VERSION.SDK_INT >= 26) {
+			// One look at the file system per entry (kind, size and date together), and none for subtitle files:
+			// on Android's storage every look costs, so big folders open several times faster than file by file.
+			val ok = runCatching {
+				java.nio.file.Files.newDirectoryStream(dir.toPath()).use { stream ->
+					for (p in stream) {
+						val name = p.fileName?.toString() ?: continue
+						if (name.startsWith(".")) continue
+						if (FilesStore.isSubtitle(name)) {
+							subs += name
+							continue
+						}
+						val a = runCatching {
+							java.nio.file.Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes::class.java)
+						}.getOrNull() ?: continue
+						when {
+							a.isDirectory -> out += Entry(name, true, p.toString(), 0L, a.lastModifiedTime().toMillis())
+							FilesStore.isVideo(name) -> out += Entry(name, false, p.toString(), a.size(), a.lastModifiedTime().toMillis())
+						}
+					}
+				}
+			}.isSuccess
+			if (!ok) return@withContext emptyList<Entry>() to failed
+		} else {
+			val files = dir.listFiles() ?: return@withContext emptyList<Entry>() to failed
+			files.forEach { f ->
+				if (f.name.startsWith(".")) return@forEach
+				when {
+					FilesStore.isSubtitle(f.name) -> subs += f.name
+					f.isDirectory -> out += Entry(f.name, true, f.absolutePath, 0L, f.lastModified())
+					FilesStore.isVideo(f.name) -> out += Entry(f.name, false, f.absolutePath, f.length(), f.lastModified())
+				}
 			}
 		}
 		subtitleNames = subs
 		sorted(out) to null
 	}
 
-	private suspend fun loadNetwork(l: Loc): Pair<List<Entry>, String?> {
+	private suspend fun loadNetwork(l: Loc, partial: ((List<Entry>, List<String>) -> Unit)? = null): Pair<List<Entry>, String?> {
 		val browser = net ?: NetBrowser(host).also { net = it }
 		val playable = FilesStore.playableSmb(host, l.path, l.user, l.domain)
-		return when (val r = browser.list(playable)) {
+		val onPartial: ((List<NetBrowser.Item>) -> Unit)? = if (partial == null) null else fun(items: List<NetBrowser.Item>) {
+			val (rows, subs) = convert(l, items)
+			partial(rows, subs)
+		}
+		return when (val r = browser.list(playable, onPartial = onPartial)) {
 			is NetBrowser.Result.Login -> emptyList<Entry>() to LOGIN
 			is NetBrowser.Result.Failed -> emptyList<Entry>() to
 				"Couldn't open ${pathText.text}: ${r.message}.\nCheck that the server is on and the address is right. If the name doesn't work, use the server's IP address (like \\\\192.168.1.10\\Torrent)."
 			is NetBrowser.Result.Ok -> {
-				val subs = mutableListOf<String>()
-				val out = mutableListOf<Entry>()
-				val base = l.path.trimEnd('/')
-				r.items.forEach { item ->
-					val name = item.name
-					if (name.startsWith(".") || name.endsWith("$")) return@forEach
-					when {
-						item.isDir -> out += Entry(name, true, "$base/$name", 0L, 0L)
-						FilesStore.isVideo(name) -> out += Entry(name, false, "$base/$name", 0L, 0L)
-						FilesStore.isSubtitle(name) -> subs += name
-					}
-				}
+				val (out, subs) = convert(l, r.items)
 				subtitleNames = subs
-				sorted(out) to null
+				out to null
 			}
 		}
+	}
+
+	/** A share's listing as rows (folders and videos, sorted) and the subtitle files in it. */
+	private fun convert(l: Loc, items: List<NetBrowser.Item>): Pair<List<Entry>, List<String>> {
+		val subs = mutableListOf<String>()
+		val out = mutableListOf<Entry>()
+		val base = l.path.trimEnd('/')
+		items.forEach { item ->
+			val name = item.name
+			if (name.startsWith(".") || name.endsWith("$")) return@forEach
+			when {
+				item.isDir -> out += Entry(name, true, "$base/$name", 0L, 0L)
+				FilesStore.isVideo(name) -> out += Entry(name, false, "$base/$name", 0L, 0L)
+				FilesStore.isSubtitle(name) -> subs += name
+			}
+		}
+		return sorted(out) to subs
+	}
+
+	// Scan the network --------------------------------------------------------------------------------------
+
+	private fun startScan() {
+		stopScan()
+		loadJob?.cancel()
+		loc = null
+		inScan = true
+		fromScan = false
+		computers.clear()
+		pathText.text = "Computers on your network"
+		entries = emptyList()
+		adapter.notifyDataSetChanged()
+		val subnet = NetScanner.subnet(host)
+		if (subnet == null) {
+			status.text = ""
+			scanActions()
+			showMessage("The TV isn't connected to a network right now. Connect it to Wi-Fi or a network cable, then scan again.",
+				"Scan again" to { startScan() })
+			return
+		}
+		scanning = true
+		spinner.visibility = View.VISIBLE
+		status.text = "Scanning…"
+		scanActions()
+		showMessage("Looking for computers with shared folders on your network…")
+		val started = SystemClock.elapsedRealtime()
+		val browser = net ?: NetBrowser(host).also { net = it }
+		scanJob = host.lifecycleScope.launch {
+			try {
+				withContext(Dispatchers.IO) { browser.warm() }
+				coroutineScope {
+					val scope = this
+					// Computers that announce themselves (NetBIOS, mDNS) ...
+					stopDiscovery = browser.discover { name, h -> scope.launch { addDiscovered(name, h) } }
+					launch { delay(6000) }
+					// ... and every address of this network tried on the file-sharing port (finds Windows 10/11 PCs).
+					launch {
+						NetScanner.sweep(subnet) { ip ->
+							withContext(Dispatchers.Main) {
+								if (addComputer(ip, "")) scope.launch { NetScanner.nameOf(ip)?.let { n -> renameComputer(ip, n) } }
+							}
+						}
+					}
+				}
+			} finally {
+				stopDiscovery?.invoke()
+				stopDiscovery = null
+			}
+			val took = SystemClock.elapsedRealtime() - started
+			scanNote = "${computers.size} computer(s) found in $took ms (${subnet.targets.size} addresses tried)"
+			Log.i("Files", "scan: $scanNote")
+			finishScan()
+		}
+	}
+
+	private fun stopScan() {
+		scanJob?.cancel()
+		scanJob = null
+		stopDiscovery?.invoke()
+		stopDiscovery = null
+		scanning = false
+		spinner.visibility = View.GONE
+	}
+
+	private suspend fun addDiscovered(name: String, h: String) {
+		val ip = if (h.matches(Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$"))) h else NetScanner.resolve(h)
+		if (ip != null) {
+			val known = computers.firstOrNull { it.ip == ip }
+			if (known != null) renameComputer(ip, name) else addComputer(ip, name)
+		} else if (computers.none { it.name.equals(name, ignoreCase = true) || it.ip.equals(h, ignoreCase = true) }) {
+			computers += Computer("", name)
+			refreshScanList()
+		}
+	}
+
+	/** False when that address is already listed. */
+	private fun addComputer(ip: String, name: String): Boolean {
+		if (computers.any { it.ip == ip }) return false
+		// A computer first found by name only, now with its address: one row.
+		computers.removeAll { it.ip.isEmpty() && name.isNotBlank() && it.name.equals(name, ignoreCase = true) }
+		computers += Computer(ip, name)
+		refreshScanList()
+		return true
+	}
+
+	private fun renameComputer(ip: String, name: String) {
+		val c = computers.firstOrNull { it.ip == ip } ?: return
+		if (c.name.isNotBlank() || name.isBlank() || name == ip) return
+		c.name = name
+		computers.removeAll { it !== c && it.ip.isEmpty() && it.name.equals(name, ignoreCase = true) }
+		refreshScanList()
+	}
+
+	private fun refreshScanList(focusPath: String? = null) {
+		if (!inScan) return
+		val items = computers
+			.sortedWith(compareBy<Computer> { it.name.isBlank() }.thenComparator { a, b -> FilesStore.NATURAL.compare(a.label, b.label) })
+			.map { c ->
+				val sub = when {
+					c.ip.isEmpty() -> "Found by its name"
+					c.name.isNotBlank() -> c.ip
+					else -> "Computer"
+				}
+				Entry(name = c.label, isDir = true, path = "smb://" + c.host, size = 0L, modified = 0L, computer = true, sub = sub)
+			}
+		if (items.isEmpty()) return
+		val first = entries.none { it.computer }
+		present(null, items, focusPath, first = first || focusPath != null)
+		if (!scanning) status.text = "${items.size} found"
+	}
+
+	private fun finishScan() {
+		scanning = false
+		spinner.visibility = View.GONE
+		if (!inScan) return
+		scanActions()
+		if (computers.isEmpty()) {
+			status.text = ""
+			showMessage("No computers with shared folders answered on this network.\nCheck that the computer is on and that sharing is turned on for its folders, or add the share by its address (like \\\\192.168.1.10\\Movies).",
+				"Scan again" to { startScan() }, "Add by address" to { addShare() })
+		} else status.text = "${computers.size} found"
+	}
+
+	/** Back to the scan's computers (from a computer's shares). */
+	private fun showScan(focusPath: String? = null) {
+		loadJob?.cancel()
+		loc = null
+		inScan = true
+		fromScan = false
+		pathText.text = "Computers on your network"
+		spinner.visibility = if (scanning) View.VISIBLE else View.GONE
+		status.text = if (scanning) "Scanning…" else ""
+		scanActions()
+		entries = emptyList()
+		adapter.notifyDataSetChanged()
+		if (computers.isEmpty()) {
+			if (scanning) showMessage("Looking for computers with shared folders on your network…") else finishScan()
+			return
+		}
+		refreshScanList(focusPath)
+	}
+
+	private fun openComputer(e: Entry) {
+		open(Loc(true, e.path, e.path), scan = true)
+	}
+
+	private fun scanActions() {
+		val hadFocus = actions.hasFocus()
+		actions.removeAllViews()
+		Pills.compact(Pills.create(actions, if (scanning) "Scanning…" else "Scan again", R.drawable.ic_refresh)).setOnClickListener {
+			if (!scanning) startScan()
+		}
+		space()
+		Pills.compact(Pills.create(actions, "Add by address", R.drawable.ic_add)).setOnClickListener { addShare() }
+		if (hadFocus) actions.getChildAt(0)?.requestFocus()
 	}
 
 	private fun sorted(items: List<Entry>): List<Entry> =
@@ -690,9 +1015,9 @@ class FilesPage(host: MainActivity) : Page(host) {
 		override fun onBindViewHolder(holder: Row, position: Int) {
 			val entry = entries[position]
 			val l = loc
-			holder.icon.setImageResource(if (entry.isDir) R.drawable.ic_folder else R.drawable.ic_movie)
+			holder.icon.setImageResource(if (entry.computer) R.drawable.ic_computer else if (entry.isDir) R.drawable.ic_folder else R.drawable.ic_movie)
 			holder.name.text = entry.name
-			holder.meta.text = if (entry.isDir) {
+			holder.meta.text = if (entry.computer) entry.sub else if (entry.isDir) {
 				if (l?.network == true && l.path.trimEnd('/') == l.root.trimEnd('/')) "Share" else "Folder"
 			} else {
 				val parts = mutableListOf<String>()
@@ -705,11 +1030,15 @@ class FilesPage(host: MainActivity) : Page(host) {
 			}
 			holder.itemView.setOnClickListener {
 				val e = entries.getOrNull(holder.bindingAdapterPosition) ?: return@setOnClickListener
+				if (e.computer) {
+					openComputer(e)
+					return@setOnClickListener
+				}
 				val cur = loc ?: return@setOnClickListener
 				if (e.isDir) open(cur.copy(path = e.path)) else play(e)
 			}
 			holder.itemView.setOnLongClickListener {
-				entries.getOrNull(holder.bindingAdapterPosition)?.let { fileMenu(it) }
+				entries.getOrNull(holder.bindingAdapterPosition)?.let { if (it.computer) openComputer(it) else fileMenu(it) }
 				true
 			}
 		}

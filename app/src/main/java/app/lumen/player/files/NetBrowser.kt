@@ -7,6 +7,9 @@ import android.os.Looper
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.videolan.libvlc.Dialog
@@ -57,13 +60,23 @@ class NetBrowser(private val context: Context) {
 		override fun onProgressUpdate(dialog: Dialog.ProgressDialog) {}
 	}
 
+	@Synchronized
 	private fun instance(): LibVLC = vlc ?: LibVLC(context.applicationContext, ArrayList<String>()).also {
 		vlc = it
 		Dialog.setCallbacks(it, dialogs)
 	}
 
-	/** Lists [playable] (an smb:// address, with the sign-in when there is one). */
-	suspend fun list(playable: String, timeoutMs: Long = 25_000L): Result = withContext(Dispatchers.IO) {
+	/** Starts VLC ahead (off the main thread), so the first share opens without waiting for it. */
+	fun warm() {
+		runCatching { instance() }
+	}
+
+	/**
+	 * Lists [playable] (an smb:// address, with the sign-in when there is one). Without per-file subtitle matching
+	 * (Files does that itself), so big folders come quickly. [onPartial] gets what has arrived so far, now and then,
+	 * while a slow folder is still coming in (on the main thread).
+	 */
+	suspend fun list(playable: String, timeoutMs: Long = 25_000L, onPartial: ((List<Item>) -> Unit)? = null): Result = withContext(Dispatchers.IO) {
 		val lib = try {
 			instance()
 		} catch (t: Throwable) {
@@ -92,8 +105,24 @@ class NetBrowser(private val context: Context) {
 		try {
 			// Show subtitle files too (VLC leaves them out by default), so the ones next to a video are found.
 			browser.setIgnoreFileTypes("db,nfo,ini,jpg,jpeg,gif,png,bmp,txt,sfv,cue,idx,sub,url,lnk,exe,dll,nzb,torrent,part")
-			browser.browse(Uri.parse(playable), MediaBrowser.Flag.Interact)
-			val finished = withTimeoutOrNull(timeoutMs) { done.await() } != null
+			browser.browse(Uri.parse(playable), MediaBrowser.Flag.Interact or MediaBrowser.Flag.NoSlavesAutodetect)
+			val finished = coroutineScope {
+				val ticker = if (onPartial != null) launch {
+					delay(350)
+					var shown = 0
+					while (true) {
+						val now = synchronized(items) { items.toList() }
+						if (now.size != shown) {
+							shown = now.size
+							main.post { onPartial(now) }
+						}
+						delay(300)
+					}
+				} else null
+				val ok = withTimeoutOrNull(timeoutMs) { done.await() } != null
+				ticker?.cancel()
+				ok
+			}
 			val list = synchronized(items) { items.toList() }
 			when {
 				list.isNotEmpty() -> Result.Ok(list)
@@ -107,6 +136,44 @@ class NetBrowser(private val context: Context) {
 			Result.Failed(t.message ?: t.javaClass.simpleName)
 		} finally {
 			runCatching { browser.release() }
+		}
+	}
+
+	/**
+	 * Watches for computers that announce shares (VLC's NetBIOS and mDNS discovery, where this VLC has them):
+	 * [onFound] gets each one's name and the host of its smb:// address, on the main thread. Call what this returns
+	 * to stop.
+	 */
+	fun discover(onFound: (name: String, host: String) -> Unit): () -> Unit {
+		val lib = try {
+			instance()
+		} catch (t: Throwable) {
+			return {}
+		}
+		val browsers = ArrayList<MediaBrowser>()
+		for (service in listOf("dsm-sd", "microdns")) {
+			runCatching {
+				val b = MediaBrowser(lib, object : MediaBrowser.EventListener {
+					override fun onMediaAdded(index: Int, media: IMedia) {
+						val uri = media.uri ?: return
+						if (!uri.scheme.equals("smb", ignoreCase = true)) return
+						val h = uri.host?.takeIf { it.isNotBlank() } ?: return
+						val title = runCatching { media.getMeta(IMedia.Meta.Title) }.getOrNull()?.takeIf { it.isNotBlank() }
+						onFound(title ?: h, h)
+					}
+
+					override fun onMediaRemoved(index: Int, media: IMedia) {}
+
+					override fun onBrowseEnd() {}
+				}, main)
+				// discoverNetworkShares(String) - looked up by name, so a VLC without it simply finds nothing here
+				MediaBrowser::class.java.getMethod("discoverNetworkShares", String::class.java).invoke(b, service)
+				browsers += b
+			}.onFailure { Log.i("NetBrowser", "no $service discovery: ${it.message}") }
+		}
+		return {
+			browsers.forEach { runCatching { it.release() } }
+			browsers.clear()
 		}
 	}
 

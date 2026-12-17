@@ -145,6 +145,23 @@ object FilesStore {
 
 	fun host(smbPath: String): String = smbPath.removePrefix("smb://").substringBefore('/')
 
+	// A server's name ("LI") looked up once on the network and then used as its address, so VLC doesn't have to
+	// find the name again for every folder (that can take seconds). Learnt in the background; until then the name.
+	private val addresses = java.util.concurrent.ConcurrentHashMap<String, String>()
+	private val IPV4 = Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$")
+
+	fun addressFor(host: String): String = addresses[host.lowercase(Locale.ROOT)] ?: host
+
+	fun learnAddress(host: String) {
+		val key = host.lowercase(Locale.ROOT)
+		if (host.isBlank() || IPV4.matches(host) || host.contains(':') || addresses.containsKey(key)) return
+		Thread {
+			runCatching {
+				java.net.InetAddress.getAllByName(host).firstOrNull { it is java.net.Inet4Address }?.hostAddress
+			}.getOrNull()?.let { addresses[key] = it }
+		}.apply { isDaemon = true }.start()
+	}
+
 	/** The address VLC opens: each part encoded, and the sign-in when there is one. */
 	fun playableSmb(context: Context, smbPath: String, user: String, domain: String): String {
 		val rest = smbPath.removePrefix("smb://")
@@ -155,7 +172,7 @@ object FilesStore {
 			val pw = password(context, host, user)
 			Uri.encode(name) + (if (pw.isNotEmpty()) ":" + Uri.encode(pw) else "") + "@"
 		} else ""
-		return "smb://$auth$host/" + path
+		return "smb://$auth${addressFor(host)}/" + path
 	}
 
 	/** Natural order: "Episode 2" before "Episode 10". */
