@@ -427,6 +427,14 @@ class Prefs(context: Context) {
 		get() = bool("ui_home_wide", true)
 		set(value) = putBool("ui_home_wide", value)
 
+	/**
+	 * Home rows like Netflix: the title you're on stays first in its row and is bigger than the rest,
+	 * and what it is about fades in under the row (in room kept for it), instead of the info window.
+	 */
+	var homeNetflixRows: Boolean
+		get() = bool("ui_home_netflix", true)
+		set(value) = putBool("ui_home_netflix", value)
+
 	var showRatings: Boolean
 		get() = bool("ui_ratings", true)
 		set(value) = putBool("ui_ratings", value)

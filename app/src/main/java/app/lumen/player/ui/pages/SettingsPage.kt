@@ -646,6 +646,9 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		b.stepper("Home rows", "Wide cards like the streaming apps, or posters", value = { if (prefs.homeWideCards) "Wide" else "Posters" }) { _, _ ->
 			appearance { prefs.homeWideCards = !prefs.homeWideCards }
 		}
+		b.toggle("Netflix-style rows", "The title you're on stays first in its row and grows, and what it's about fades in under the row (Home then has no info window)", isOn = { prefs.homeNetflixRows }) {
+			appearance { prefs.homeNetflixRows = it }
+		}
 		b.stepper("Pictures of episodes", "Next up, Continue watching and the other rows: the show's own picture (like Latest TV) or the episode's", value = { if (prefs.homeEpisodeArt == 0) "The show's" else "The episode's" }) { _, _ ->
 			appearance { prefs.homeEpisodeArt = if (prefs.homeEpisodeArt == 0) 1 else 0 }
 		}

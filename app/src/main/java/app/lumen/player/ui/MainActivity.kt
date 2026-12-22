@@ -107,6 +107,10 @@ class MainActivity : BaseActivity() {
 
 	/** True when the buttons are on top (pages use this for LEFT / RIGHT at the edges). */
 	val topNavigation: Boolean get() = topNav
+
+	/** Focus goes to the menu (the page you're on). */
+	fun focusMenu(): Boolean = selectedNav?.view?.requestFocus() == true
+
 	/** The clock floats in the top right corner (menu on the left); pages keep that corner free. */
 	val clockOverlay: Boolean get() = prefs.showClock && !topNav
 

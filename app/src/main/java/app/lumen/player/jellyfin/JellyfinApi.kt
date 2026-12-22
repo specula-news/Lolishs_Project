@@ -293,6 +293,13 @@ class JellyfinApi(private val prefs: Prefs) {
 		return ItemPage(json.optJSONArray("Items").objects().map(JfItem::parse), json.optInt("TotalRecordCount", 0))
 	}
 
+	/** Several titles in one request (in any order; ids the server doesn't know are left out). */
+	suspend fun itemsByIds(session: Session, ids: List<String>): List<JfItem> =
+		if (ids.isEmpty()) emptyList() else itemsArray(get(session, "/Items", mapOf(
+			"userId" to session.userId, "ids" to ids.joinToString(","), "fields" to LIST_FIELDS,
+			"enableTotalRecordCount" to "false", "imageTypeLimit" to "1",
+		)))
+
 	suspend fun itemDetails(session: Session, itemId: String): JfItem =
 		JfItem.parse(JSONObject(get(session, "/Items/$itemId", mapOf("userId" to session.userId))))
 

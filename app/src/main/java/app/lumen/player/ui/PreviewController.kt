@@ -51,6 +51,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 	/** The banner (video plays inside it) or the focused card's artwork (video plays in [panel]). */
 	private var anchor: FrameLayout? = null
 	private var inline = false
+	private var infoWindow = true
 	private var insertIndex = 1
 	private var player: ExoPlayer? = null
 	private var playing: JfItem? = null
@@ -193,12 +194,18 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 	private val showInfo = Runnable {
 		val shown = infoItem ?: return@Runnable
 		val anchor = infoAnchor ?: return@Runnable
-		if (!anchor.isAttachedToWindow || !anchor.isShown || panelShown || !holdsFocus(anchor)) return@Runnable
-		infoKind.text = FeatureText.kind(shown)
-		infoTitle.text = FeatureText.title(shown)
-		infoFacts.text = FeatureText.facts(host, shown)
-		infoOverview.text = shown.overview.orEmpty()
-		infoOverview.visibility = if (shown.overview.isNullOrBlank()) View.GONE else View.VISIBLE
+		// An episode waits for its show, so the window says what the show is about.
+		ShowInfo.load(host, shown) { show -> if (infoItem === shown && infoAnchor === anchor) placeInfo(shown, show, anchor) }
+	}
+
+	private fun placeInfo(shown: JfItem, show: JfItem?, anchor: View) {
+		if (!anchor.isAttachedToWindow || !anchor.isShown || panelShown || !holdsFocus(anchor)) return
+		infoKind.text = FeatureText.kind(shown, show)
+		infoTitle.text = FeatureText.title(shown, show)
+		infoFacts.text = FeatureText.facts(host, shown, show)
+		val about = FeatureText.overview(shown, show)
+		infoOverview.text = about.orEmpty()
+		infoOverview.visibility = if (about.isNullOrBlank()) View.GONE else View.VISIBLE
 		val card = Rect()
 		val screen = Rect()
 		anchor.getGlobalVisibleRect(card)
@@ -273,7 +280,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 			info.translationY = 0f
 			info.scaleX = 1f
 			info.scaleY = 1f
-			return@Runnable
+			return
 		}
 		// Slides out of the card: down when it sits below, up when above, sideways when beside it.
 		val slide = Ui.dp(host, 18).toFloat()
@@ -311,11 +318,14 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 	/**
 	 * [item] got focus. [inline]: [anchor] is the banner and the video goes into it at [index];
 	 * otherwise [anchor] is a card and the video shows in the big preview window.
+	 * [infoWindow] false: no info window (Home's Netflix-style rows write it under the row instead).
 	 */
-	fun focus(item: JfItem, anchor: FrameLayout, index: Int, inline: Boolean) {
+	fun focus(item: JfItem, anchor: FrameLayout, index: Int, inline: Boolean, infoWindow: Boolean = true) {
 		if (state != State.IDLE && this.item?.id == item.id && this.anchor === anchor) return
 		stop()
-		if (!inline && host.prefs.infoPlacement != 5) {
+		// An episode's show is asked for now, so its description is ready when the words show.
+		if (ShowInfo.needsShow(item)) ShowInfo.load(host, item) {}
+		if (!inline && infoWindow && host.prefs.infoPlacement != 5) {
 			// What it's about, in a little window next to the card (with or without previews).
 			infoItem = item
 			infoAnchor = anchor
@@ -325,6 +335,7 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		this.item = item
 		this.anchor = anchor
 		this.inline = inline
+		this.infoWindow = infoWindow
 		insertIndex = index
 		state = State.WAITING
 		handler.postDelayed(begin, startDelayMs)
@@ -354,11 +365,12 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 				val box = anchor
 				val index = insertIndex
 				val wasInline = inline
+				val withInfo = infoWindow
 				stop()
 				if (event.keyCode == KeyEvent.KEYCODE_BACK) return true // BACK only closes the preview
 				// The button does what it normally does; the preview starts over if the title keeps focus.
 				if (again != null && box != null) {
-					handler.post { if (box.hasFocus() || (box.parent as? View)?.hasFocus() == true) focus(again, box, index, wasInline) }
+					handler.post { if (box.hasFocus() || (box.parent as? View)?.hasFocus() == true) focus(again, box, index, wasInline, withInfo) }
 				}
 				return false
 			}
@@ -522,12 +534,14 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 
 	/** The page fades away, the menu turns see-through, and a big window shows the preview. */
 	private fun showPanel(shown: JfItem) {
-		panelKind.text = FeatureText.kind(shown)
-		panelTitle.text = FeatureText.title(shown)
+		val show = ShowInfo.cached(shown)
+		panelKind.text = FeatureText.kind(shown, show)
+		panelTitle.text = FeatureText.title(shown, show)
 		panelTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (panelTitle.text.length > 26) 26f else 32f)
-		panelFacts.text = FeatureText.facts(host, shown)
-		panelOverview.text = shown.overview.orEmpty()
-		panelOverview.visibility = if (shown.overview.isNullOrBlank()) View.GONE else View.VISIBLE
+		panelFacts.text = FeatureText.facts(host, shown, show)
+		val about = FeatureText.overview(shown, show)
+		panelOverview.text = about.orEmpty()
+		panelOverview.visibility = if (about.isNullOrBlank()) View.GONE else View.VISIBLE
 		layoutBox()
 		panel.animate().cancel()
 		panel.alpha = 0f

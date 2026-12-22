@@ -15,9 +15,12 @@ import app.lumen.player.jellyfin.ItemQuery
 import app.lumen.player.jellyfin.JfItem
 import app.lumen.player.ui.CardStyle
 import app.lumen.player.ui.DetailActivity
+import app.lumen.player.ui.FeatureText
 import app.lumen.player.ui.MainActivity
+import app.lumen.player.ui.NetflixRows
 import app.lumen.player.ui.Pills
 import app.lumen.player.ui.PlayerActivity
+import app.lumen.player.ui.ShowInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import app.lumen.player.util.Images
@@ -84,6 +87,8 @@ class HomePage(host: MainActivity) : Page(host) {
 	private val currentFeatured: JfItem? get() = featured.getOrNull(featuredIndex)
 	private val rowStrips = mutableMapOf<String, Pair<LinearLayout, List<JfItem>>>()
 	private var loading: View? = null
+	/** Settings › Home & previews › Netflix-style rows. */
+	private val netflix = NetflixRows(host, scroll, column)
 
 	init {
 		scroll.addView(column)
@@ -296,9 +301,15 @@ class HomePage(host: MainActivity) : Page(host) {
 
 	private fun build(data: List<RowData>, initial: Boolean) {
 		val focusedId = (host.currentFocus?.tag as? String)
+		// Before the old rows go: focus moves while they are removed, and the new ones place themselves.
+		netflix.clear()
 		column.removeAllViews()
 		rowStrips.clear()
 		heroButton = null
+		val netflixRows = host.prefs.homeNetflixRows
+		scroll.focusRows = if (netflixRows) netflix else null
+		// Every episode says what its show is about: ask for those shows in one go.
+		ShowInfo.prefetch(host, data.flatMap { it.items })
 
 		val keepId = currentFeatured?.id
 		featured = pickFeatured(data)
@@ -320,9 +331,10 @@ class HomePage(host: MainActivity) : Page(host) {
 
 		var refocus: View? = null
 		data.forEachIndexed { rowIndex, row ->
-			val (rowView, strip) = host.cards.row(row.title, row.items.size)
+			val (rowView, strip) = host.cards.row(row.title, row.items.size, focusFirst = netflixRows)
+			val prepared = if (netflixRows) netflix.prepare(rowView, strip, row.style) else null
 			row.items.forEach { item ->
-				val card = host.cards.create(strip, row.style)
+				val card = host.cards.create(strip, row.style, prepared?.cardSize)
 				host.cards.bind(card, item, row.style, row.showArt)
 				card.tag = "${row.key}|${item.id}"
 				card.setOnClickListener { host.openItem(item) }
@@ -331,16 +343,20 @@ class HomePage(host: MainActivity) : Page(host) {
 					true
 				}
 				val frame = card.findViewById<FrameLayout>(R.id.card_frame)
-				Ui.focusScale(card, host.cards.focusZoom) { focused ->
+				val onFocus = { focused: Boolean ->
 					if (focused) {
 						host.setBackdrop(item)
 						// Every movie / show plays a full-screen preview after a moment.
-						host.preview.focus(item, frame, 2, inline = false)
+						host.preview.focus(item, frame, 2, inline = false, infoWindow = prepared == null)
 					} else host.preview.leave(frame)
 				}
+				// Netflix-style: the row makes the card bigger and writes what it is about under it.
+				if (prepared != null) card.setOnFocusChangeListener { _, focused -> onFocus(focused) }
+				else Ui.focusScale(card, host.cards.focusZoom, onFocus)
 				strip.addView(card)
 				if (card.tag == focusedId) refocus = card
 			}
+			prepared?.add?.invoke(row.items)
 			column.addView(rowView)
 			if (initial && host.prefs.animations && rowIndex < 6) {
 				// Rows rise in one after another on first load (hardware layer, no relayout).
@@ -357,12 +373,13 @@ class HomePage(host: MainActivity) : Page(host) {
 
 	/** Same rows and items as before: just refresh progress bars and watched badges. */
 	private fun rebind(data: List<RowData>) {
-		data.forEach { row ->
-			val strip = rowStrips[row.key]?.first ?: return@forEach
+		data.forEachIndexed { rowIndex, row ->
+			val strip = rowStrips[row.key]?.first ?: return@forEachIndexed
 			row.items.forEachIndexed { index, item ->
 				strip.getChildAt(index)?.let { host.cards.bind(it, item, row.style, row.showArt) }
 			}
 			rowStrips[row.key] = strip to row.items
+			netflix.update(rowIndex, row.items)
 		}
 	}
 
@@ -566,8 +583,7 @@ class HomePage(host: MainActivity) : Page(host) {
 		val resume = item.userData?.hasResume == true
 
 		crossfade(v.art, host.api.backdropUrl(host.session, item, 1280) ?: host.api.thumbUrl(host.session, item, 1280))
-		v.kind.text = app.lumen.player.ui.FeatureText.kind(item)
-		val name = app.lumen.player.ui.FeatureText.title(item)
+		val name = FeatureText.title(item)
 		val logo = host.api.logoUrl(host.session, item, 700)
 		if (logo != null) {
 			v.logo.visibility = View.VISIBLE
@@ -581,12 +597,13 @@ class HomePage(host: MainActivity) : Page(host) {
 			v.title.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (name.length > 20) 34f else 44f)
 		}
 
-		val facts = app.lumen.player.ui.FeatureText.facts(host, item)
-		v.facts.text = facts
-		v.overview.text = item.overview.orEmpty()
-		v.overview.visibility = if (item.overview.isNullOrBlank()) View.GONE else View.VISIBLE
-		v.overview.maxLines = 3
-		fitText(v)
+		// An episode: what its show is about (its own description is not shown while that is on its way).
+		val show = ShowInfo.cached(item)
+		val waiting = show == null && ShowInfo.needsShow(item)
+		featureWords(v, item, show, waiting)
+		if (waiting) ShowInfo.load(host, item) { loaded ->
+			if (feature === v && currentFeatured?.id == item.id) featureWords(v, item, loaded, waiting = false)
+		}
 		v.play.text = if (resume) "Resume" else "Play"
 		val note = featureNote(item)
 		v.note.text = note
@@ -606,6 +623,17 @@ class HomePage(host: MainActivity) : Page(host) {
 			host.preview.focus(item, v.card, 1, inline = true)
 		}
 		scheduleTurn()
+	}
+
+	/** The banner's kind, facts and description. */
+	private fun featureWords(v: Feature, item: JfItem, show: JfItem?, waiting: Boolean) {
+		v.kind.text = FeatureText.kind(item, show)
+		v.facts.text = FeatureText.facts(host, item, show)
+		val about = if (waiting) null else FeatureText.overview(item, show)
+		v.overview.text = about.orEmpty()
+		v.overview.visibility = if (about.isNullOrBlank()) View.GONE else View.VISIBLE
+		v.overview.maxLines = 3
+		fitText(v)
 	}
 
 	/** Ring around the banner and the ‹ › hints while focus is on it. */

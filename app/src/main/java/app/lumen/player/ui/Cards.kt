@@ -194,9 +194,10 @@ class Cards(
 
 	/**
 	 * A titled horizontal row: "Continue watching 4" in the Li'Server heading style, cards below.
-	 * Returns the row and its card container.
+	 * Returns the row and its card container. [focusFirst]: the row keeps the selected card first
+	 * ([FocusFirstRow], Home's Netflix-style rows).
 	 */
-	fun row(title: String, count: Int?): Pair<View, LinearLayout> {
+	fun row(title: String, count: Int?, focusFirst: Boolean = false): Pair<View, LinearLayout> {
 		val row = LinearLayout(context).apply {
 			orientation = LinearLayout.VERTICAL
 			setPadding(0, Ui.dp(context, 18), 0, 0)
@@ -205,7 +206,7 @@ class Cards(
 			clipToPadding = false
 		}
 		row.addView(heading(title, count))
-		val scroller = HorizontalScrollView(context).apply {
+		val scroller = if (focusFirst) FocusFirstRow(context) else HorizontalScrollView(context).apply {
 			isHorizontalScrollBarEnabled = false
 			clipToPadding = false
 			clipChildren = false

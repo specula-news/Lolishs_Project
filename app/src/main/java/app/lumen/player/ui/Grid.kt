@@ -127,8 +127,20 @@ class TvScrollView @JvmOverloads constructor(
 	attrs: AttributeSet? = null,
 ) : ScrollView(context, attrs) {
 
+	/** Rows that move themselves and the page (Home's Netflix-style rows). */
+	interface FocusRows {
+		/** [view] on the page got focus. True: brought into view already, false: the page does its usual scroll. */
+		fun onFocus(view: View): Boolean
+
+		/** UP / DOWN found [next]: the view that gets focus instead (or [next]). */
+		fun landing(next: View): View
+	}
+
+	/** Set: these rows do the scrolling; null: the page does ([reveal]). */
+	var focusRows: FocusRows? = null
+
 	private val onFocus = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
-		if (newFocus != null && newFocus !== this && contains(newFocus)) reveal(newFocus)
+		if (newFocus != null && newFocus !== this && contains(newFocus) && focusRows?.onFocus(newFocus) != true) reveal(newFocus)
 	}
 
 	init {
@@ -159,14 +171,14 @@ class TvScrollView @JvmOverloads constructor(
 		val current = findFocus()?.takeIf { it !== this }
 		val next = FocusFinder.getInstance().findNextFocus(this, current, direction)
 		if (next != null && next !== current) {
-			next.requestFocus(direction)
+			(focusRows?.landing(next) ?: next).requestFocus(direction)
 			return true
 		}
 		if (direction == View.FOCUS_DOWN) {
-			smoothScrollTo(0, maxScroll())
+			if (focusRows == null) smoothScrollTo(0, maxScroll())
 			return true // the end of the page: stay here, never fall into the menu
 		}
-		smoothScrollTo(0, 0)
+		if (focusRows == null) smoothScrollTo(0, 0)
 		return false // the top: the app may move up to the top bar
 	}
 
