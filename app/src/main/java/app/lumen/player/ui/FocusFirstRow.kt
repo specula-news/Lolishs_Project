@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.HorizontalScrollView
 
 /**
@@ -76,22 +77,29 @@ class FocusFirstRow(context: Context) : HorizontalScrollView(context) {
 		val toX = last?.let { it.left - strip.getChildAt(0).left } ?: fromX
 		animator?.cancel()
 		if (!animate) {
-			step(strip, from, index, fromX, toX, 1f)
+			step(strip, from, index, fromX, toX, 1f, 1f)
 			return
 		}
 		animator = ValueAnimator.ofFloat(0f, 1f).apply {
-			duration = 260L
-			interpolator = DecelerateInterpolator(1.7f)
-			addUpdateListener { step(strip, from, index, fromX, toX, it.animatedValue as Float) }
+			// The row glides to its place, and the card you come to springs up a little past its size and back.
+			val spring = Shine.on
+			duration = if (spring) SPRING_MS else GLIDE_MS
+			interpolator = LinearInterpolator()
+			addUpdateListener {
+				val t = it.animatedValue as Float
+				val glide = if (spring) GLIDE.getInterpolation(minOf(1f, t * SPRING_MS / GLIDE_MS)) else GLIDE.getInterpolation(t)
+				step(strip, from, index, fromX, toX, glide, if (spring) Shine.SPRING.getInterpolation(t) else glide)
+			}
 			start()
 		}
 	}
 
-	private fun step(strip: ViewGroup, from: FloatArray, index: Int, fromX: Int, toX: Int, t: Float) {
+	/** [t]: how far the row and the cards that shrink have come; [up]: the one that grows (a little over 1 on its way). */
+	private fun step(strip: ViewGroup, from: FloatArray, index: Int, fromX: Int, toX: Int, t: Float, up: Float) {
 		var shift = 0f
 		for (i in 0 until minOf(from.size, strip.childCount)) {
 			val child = strip.getChildAt(i)
-			val now = from[i] + ((if (i == index) 1f else 0f) - from[i]) * t
+			val now = if (i == index) from[i] + (1f - from[i]) * up else from[i] * (1f - t)
 			size[i] = now
 			val scale = 1f + (grow - 1f) * now
 			if (child.scaleX != scale) {
@@ -102,5 +110,11 @@ class FocusFirstRow(context: Context) : HorizontalScrollView(context) {
 			shift += child.width * (scale - 1f)
 		}
 		scrollTo(fromX + ((toX - fromX) * t).toInt(), 0)
+	}
+
+	private companion object {
+		const val GLIDE_MS = 260L
+		const val SPRING_MS = 440L
+		val GLIDE = DecelerateInterpolator(1.7f)
 	}
 }

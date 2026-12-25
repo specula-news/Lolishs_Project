@@ -351,7 +351,10 @@ class HomePage(host: MainActivity) : Page(host) {
 					} else host.preview.leave(frame)
 				}
 				// Netflix-style: the row makes the card bigger and writes what it is about under it.
-				if (prepared != null) card.setOnFocusChangeListener { _, focused -> onFocus(focused) }
+				if (prepared != null) card.setOnFocusChangeListener { _, focused ->
+					app.lumen.player.ui.Shine.light(card, focused, Ui.color(host, R.attr.lumenAccent))
+					onFocus(focused)
+				}
 				else Ui.focusScale(card, host.cards.focusZoom, onFocus)
 				strip.addView(card)
 				if (card.tag == focusedId) refocus = card

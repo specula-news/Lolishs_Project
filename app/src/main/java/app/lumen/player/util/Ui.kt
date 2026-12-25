@@ -88,10 +88,10 @@ object Ui {
 		else -> 44
 	}
 
-	/** Grow a little when focused, like the Li'Server cards. */
+	/** Springs up when focused; a card also shines ([app.lumen.player.ui.Shine], prepared when it was made). */
 	fun focusScale(view: View, scale: Float = 1.06f, onFocus: ((Boolean) -> Unit)? = null) {
 		view.setOnFocusChangeListener { v, hasFocus ->
-			v.animate().scaleX(if (hasFocus) scale else 1f).scaleY(if (hasFocus) scale else 1f).setDuration(140L).start()
+			app.lumen.player.ui.Shine.focus(v, hasFocus, scale, color(v.context, R.attr.lumenAccent))
 			v.elevation = if (hasFocus) dp(v.context, 8).toFloat() else 0f
 			onFocus?.invoke(hasFocus)
 		}

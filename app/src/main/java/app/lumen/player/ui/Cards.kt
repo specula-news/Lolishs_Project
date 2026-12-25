@@ -59,6 +59,7 @@ class Cards(
 			text.visibility = View.GONE
 		}
 		if (prefs.showCardTitles) addOverlay(frame)
+		Shine.prepare(view, frame)
 		Ui.focusScale(view, focusZoom)
 		return view
 	}
@@ -188,6 +189,7 @@ class Cards(
 		Images.load(view.findViewById(R.id.person_image), api.personUrl(session, person))
 		view.findViewById<TextView>(R.id.person_name).text = person.name
 		view.findViewById<TextView>(R.id.person_role).text = person.role ?: person.type ?: ""
+		Shine.prepare(view, view.findViewById(R.id.person_frame))
 		Ui.focusScale(view, 1.07f)
 		return view
 	}

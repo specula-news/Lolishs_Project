@@ -410,6 +410,7 @@ class TrendingPage(host: MainActivity) : Page(host) {
 		tile.view = view
 		tile.frame = frame
 		tile.badge = badge
+		app.lumen.player.ui.Shine.prepare(view, frame)
 		Ui.focusScale(view, host.cards.focusZoom) { focused -> onFocus(tile, focused) }
 		view.setOnClickListener { open(tile) }
 		view.setOnLongClickListener {

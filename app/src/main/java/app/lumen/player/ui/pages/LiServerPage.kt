@@ -1055,6 +1055,7 @@ class LiServerPage(host: MainActivity) : Page(host) {
 			setTextColor(c(R.attr.lumenText3))
 			setPadding(Ui.dp(host, 2), 0, 0, 0)
 		}, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT))
+		app.lumen.player.ui.Shine.prepare(tile, frame)
 		Ui.focusScale(tile, 1.06f)
 		tile.setOnClickListener {
 			val directName = item.directName

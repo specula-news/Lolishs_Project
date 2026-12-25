@@ -148,6 +148,7 @@ class ProfilesActivity : BaseActivity() {
 				setTextColor(Ui.color(context, R.attr.lumenText3))
 			})
 		}
+		Shine.prepare(tile, frame)
 		Ui.focusScale(tile, 1.08f)
 		row.addView(tile)
 		return tile

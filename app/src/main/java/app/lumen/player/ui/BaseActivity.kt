@@ -31,6 +31,7 @@ abstract class BaseActivity : ComponentActivity() {
 		app.lumen.player.util.Themes.apply(this, Prefs(this))
 		super.onCreate(savedInstanceState)
 		prefs = Prefs(this)
+		Shine.on = prefs.animations
 		api = JellyfinApi(prefs)
 		Images.init(this)
 	}
