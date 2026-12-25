@@ -37,11 +37,11 @@ object Reports {
 	}
 
 	/**
-	 * "Here I am": once per app start Li'Server learns which version runs on which TV (Projects page), so you can
-	 * see whether every TV has the newest one. A random id for this install (made once, kept only on this TV) tells
-	 * two TVs of the same model apart. Failures (no Li'Server, an older one) are ignored.
+	 * "Here I am": Li'Server learns which version runs on which TV (Projects page), so you can see whether every TV has
+	 * the newest one, and whether Lolflix is [open] right now (Activity page; [InUse] asks). A random id for this
+	 * install (made once, kept only on this TV) tells two TVs of the same model apart. Failures (no Li'Server, an older one) are ignored.
 	 */
-	fun hello(context: Context) {
+	fun hello(context: Context, open: Boolean) {
 		val local = context.applicationContext.getSharedPreferences("device", Context.MODE_PRIVATE)
 		val install = local.getString("install_id", null) ?: UUID.randomUUID().toString().also {
 			local.edit().putString("install_id", it).apply()
@@ -52,6 +52,7 @@ object Reports {
 			.put("install", install)
 			.put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
 			.put("android", Build.VERSION.RELEASE)
+			.put("open", open)
 		post(Prefs(context), "/api/apps/hello", body, "hello")
 	}
 
