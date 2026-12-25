@@ -119,7 +119,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 
 - **Libraries:** poster grids with sort (newest added first by default, newest release, name and more) and filters. The choice is remembered for each library.
 - **Search, Favorites and Upcoming** have their own pages. Search can send the same words to Li'Server when something isn't on the server.
-- **Hold OK on any movie, show or episode** for a quick menu: Play / Resume, Play from the start, Show details, Add to favorites, Mark as watched, Track the show, and *Search on Li'Server* for episodes that aren't on the server yet.
+- **Hold OK on any movie, show or episode** for a quick menu: Play / Resume, Play from the start, Show details, Add to favorites, Mark as watched, Track the show, *Animation…* (what a card does when you come to it: try them on the one you held), and *Search on Li'Server* for episodes that aren't on the server yet.
 - **Live TV:** your own channel lists (M3U playlists, as many as you like) with their TV guides (EPG / XMLTV, also .gz), and Jellyfin's Live TV channels, on one page:
   - groups on the left (All, ★ Favourites, one per playlist, the playlists' own groups, Jellyfin), the channels with what's on now and a progress bar, and the focused channel's now / next on the right
   - **playlists for everyone on this TV** (the default: nobody has to add them again) or **only for one user**; every user can add their own
@@ -234,7 +234,7 @@ What airs today and what is trending, as tiles. Pick one to search for it straig
 | Section | What's there |
 |---|---|
 | Users & server | Switch user, add a user, ask *Who's watching?* at start, remove a user, **Server** |
-| Look | Theme, menu on top or left, **font** (Lolish or one of ten popular fonts), text size, clock, animations |
+| Look | Theme, menu on top or left, **font** (Lolish or one of ten popular fonts), text size, clock, animations, **card animation** and its speed |
 | Home & previews | Previews on / off / then play, **seconds before a preview starts** and **before the player takes over**, preview sound, info window (above or below, left, right, off; slide in), the big banner, Home rows as wide cards or posters, which Home rows to show |
 | Cards & sizes | Poster size, wide tile size, selected card zoom, titles and ratings on cards, A–Z letters (left, right, off) |
 | Menu & icons | Icon size, sidebar size and mode, reset the menu items |

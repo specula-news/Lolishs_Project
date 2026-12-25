@@ -208,7 +208,14 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 		infoOverview.visibility = if (about.isNullOrBlank()) View.GONE else View.VISIBLE
 		val card = Rect()
 		val screen = Rect()
+		// (its picture may still be turning: measured as it will lie)
+		val turnY = anchor.rotationY
+		val turnX = anchor.rotationX
+		anchor.rotationY = 0f
+		anchor.rotationX = 0f
 		anchor.getGlobalVisibleRect(card)
+		anchor.rotationY = turnY
+		anchor.rotationX = turnX
 		root.getGlobalVisibleRect(screen)
 		val gap = Ui.dp(host, 14)
 		val margin = Ui.dp(host, 14)
@@ -329,7 +336,8 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 			// What it's about, in a little window next to the card (with or without previews).
 			infoItem = item
 			infoAnchor = anchor
-			handler.postDelayed(showInfo, INFO_DELAY_MS)
+			// (not before the card stands still: the window is placed beside it)
+			handler.postDelayed(showInfo, if (Shine.on) maxOf(INFO_DELAY_MS, Shine.ms(CARD_MS)) else INFO_DELAY_MS)
 		}
 		if (mode == 0 || item.type !in PREVIEWABLE) return
 		this.item = item
@@ -625,6 +633,8 @@ class PreviewController(private val host: MainActivity, private val root: FrameL
 	private companion object {
 		/** The info window shows this long after a card is focused. */
 		const val INFO_DELAY_MS = 450L
+		/** How long a card takes to come up, before the chosen speed. */
+		const val CARD_MS = 440L
 		const val INFO_WIDTH_DP = 340
 		/** Width of the info window above / below a card. */
 		const val INFO_WIDE_DP = 520

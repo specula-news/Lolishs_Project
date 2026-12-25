@@ -83,7 +83,7 @@ class FocusFirstRow(context: Context) : HorizontalScrollView(context) {
 		animator = ValueAnimator.ofFloat(0f, 1f).apply {
 			// The row glides to its place, and the card you come to springs up a little past its size and back.
 			val spring = Shine.on
-			duration = if (spring) SPRING_MS else GLIDE_MS
+			duration = Shine.ms(if (spring) SPRING_MS else GLIDE_MS)
 			interpolator = LinearInterpolator()
 			addUpdateListener {
 				val t = it.animatedValue as Float

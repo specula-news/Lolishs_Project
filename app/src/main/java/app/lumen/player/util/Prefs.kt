@@ -320,6 +320,16 @@ class Prefs(context: Context) {
 		get() = bool("ui_animations", true)
 		set(value) = putBool("ui_animations", value)
 
+	/** How the card you come to moves: one of Shine.STYLES. */
+	var animStyle: Int
+		get() = int("ui_anim_style", 0)
+		set(value) = putInt("ui_anim_style", value)
+
+	/** How fast it does that: one of Shine.SPEEDS (2 = normal). */
+	var animSpeed: Int
+		get() = int("ui_anim_speed", 2)
+		set(value) = putInt("ui_anim_speed", value)
+
 	/** Sidebar row size: 0 = compact (default), 1 = normal, 2 = large. */
 	var sidebarSize: Int
 		get() = int("ui_sidebar_size", 0)

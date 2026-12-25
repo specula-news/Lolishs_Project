@@ -31,10 +31,14 @@ abstract class BaseActivity : ComponentActivity() {
 		app.lumen.player.util.Themes.apply(this, Prefs(this))
 		super.onCreate(savedInstanceState)
 		prefs = Prefs(this)
-		Shine.on = prefs.animations
+		applyAnimations()
 		api = JellyfinApi(prefs)
 		Images.init(this)
 	}
+
+	/** How cards move when you come to them, as chosen: works at once, on every screen. */
+	fun applyAnimations() =
+		Shine.set(this, prefs.animations, prefs.animStyle.coerceIn(Shine.STYLES.indices), prefs.animSpeed.coerceIn(Shine.SPEEDS.indices))
 
 	protected fun session(): Session? = api.session()
 }

@@ -867,7 +867,7 @@ class MainActivity : BaseActivity() {
 	 * Li'Server search when it isn't on the server (an upcoming episode with no file yet).
 	 */
 	/** Hold OK on a card. [extra]: the page's own choices for the card's row (Home: sort / move the row). */
-	fun showItemMenu(item: JfItem, extra: List<Pair<String, () -> Unit>> = emptyList()) {
+	fun showItemMenu(item: JfItem, extra: List<Pair<String, () -> Unit>> = emptyList(), card: View? = null) {
 		val options = mutableListOf<Pair<String, () -> Unit>>()
 		val missing = item.locationType == "Virtual"
 		if (!missing) {
@@ -901,6 +901,7 @@ class MainActivity : BaseActivity() {
 		}
 		if (missing) options += "Search on Li'Server" to { searchTorrents(torrentQuery(item)) }
 		options += extra
+		if (card != null) options += "Animation…" to { Dialogs.animations(this, card) }
 		android.app.AlertDialog.Builder(this)
 			.setTitle(if (item.type == "Episode") listOfNotNull(item.seriesName, item.episodeCode).joinToString("  ·  ").ifBlank { item.name } else item.name)
 			.setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }

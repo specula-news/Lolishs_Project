@@ -489,6 +489,7 @@ class TrendingPage(host: MainActivity) : Page(host) {
 			choices += "More (favorite, watched, tracking…)" to { host.showItemMenu(playable ?: owned) }
 		}
 		if (playable == null) choices += "Request: search on Li'Server" to { host.searchTorrents(tile.trend.query) }
+		choices += "Animation…" to { app.lumen.player.ui.Dialogs.animations(host, tile.view) }
 		android.app.AlertDialog.Builder(host)
 			.setTitle(tile.trend.title)
 			.setItems(choices.map { it.first }.toTypedArray()) { _, which -> choices[which].second() }

@@ -21,6 +21,7 @@ import app.lumen.player.jellyfin.JellyfinApi
 import app.lumen.player.ui.Dialogs
 import app.lumen.player.ui.MainActivity
 import app.lumen.player.ui.PanelBuilder
+import app.lumen.player.ui.Shine
 import app.lumen.player.ui.TvScrollView
 import app.lumen.player.util.AppManager
 import app.lumen.player.util.Formatters
@@ -612,7 +613,18 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		}
 		b.header("Extras")
 		b.toggle("Clock", "Top right corner of the menus (not while watching)", isOn = { prefs.showClock }) { appearance { prefs.showClock = it } }
-		b.toggle("Animations", "Page, row and button motion", isOn = { prefs.animations }) { appearance { prefs.animations = it } }
+		b.toggle("Animations", "Page, row and button motion", isOn = { prefs.animations }) {
+			prefs.animations = it
+			host.applyAnimations()
+		}
+		b.stepper("Card animation", "What the card you come to does · hold OK on a film or show to try them on it", value = { Shine.STYLES[prefs.animStyle.coerceIn(Shine.STYLES.indices)].name }) { d, _ ->
+			prefs.animStyle = (prefs.animStyle.coerceIn(Shine.STYLES.indices) + d + Shine.STYLES.size) % Shine.STYLES.size
+			host.applyAnimations()
+		}
+		b.stepper("Animation speed", value = { Shine.SPEEDS[prefs.animSpeed.coerceIn(Shine.SPEEDS.indices)] }) { d, _ ->
+			prefs.animSpeed = (prefs.animSpeed.coerceIn(Shine.SPEEDS.indices) + d + Shine.SPEEDS.size) % Shine.SPEEDS.size
+			host.applyAnimations()
+		}
 		if (pending >= 0) {
 			host.intent.removeExtra(MainActivity.EXTRA_FOCUS_ROW)
 			val target = when (pending) {

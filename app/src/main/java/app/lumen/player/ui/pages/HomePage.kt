@@ -339,7 +339,7 @@ class HomePage(host: MainActivity) : Page(host) {
 				card.tag = "${row.key}|${item.id}"
 				card.setOnClickListener { host.openItem(item) }
 				card.setOnLongClickListener {
-					host.showItemMenu(item, rowActions(row.key))
+					host.showItemMenu(item, rowActions(row.key), card)
 					true
 				}
 				val frame = card.findViewById<FrameLayout>(R.id.card_frame)

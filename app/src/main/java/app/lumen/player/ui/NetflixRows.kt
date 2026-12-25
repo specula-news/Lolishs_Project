@@ -184,7 +184,7 @@ class NetflixRows(
 			return
 		}
 		animator = ValueAnimator.ofFloat(0f, 1f).apply {
-			duration = 320L
+			duration = Shine.ms(320L)
 			interpolator = DecelerateInterpolator(1.7f)
 			addUpdateListener { step(from, row, fromY, toY, it.animatedValue as Float) }
 			start()
@@ -272,7 +272,7 @@ class NetflixRows(
 		if (host.prefs.animations) {
 			words.box.alpha = 0f
 			words.box.translationY = Ui.dp(host, 10).toFloat()
-			words.box.animate().alpha(1f).translationY(0f).setStartDelay(110L).setDuration(340L)
+			words.box.animate().alpha(1f).translationY(0f).setStartDelay(Shine.ms(110L)).setDuration(Shine.ms(340L))
 				.setInterpolator(DecelerateInterpolator(1.6f)).withEndAction(null).start()
 		} else {
 			words.box.alpha = 1f
@@ -292,7 +292,7 @@ class NetflixRows(
 			words.box.visibility = View.INVISIBLE
 			return
 		}
-		words.box.animate().alpha(0f).translationY(0f).setStartDelay(0L).setDuration(120L)
+		words.box.animate().alpha(0f).translationY(0f).setStartDelay(0L).setDuration(Shine.ms(120L))
 			.withEndAction { words.box.visibility = View.INVISIBLE }.start()
 	}
 
