@@ -938,9 +938,9 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			val newest = latest?.version
 			val newer = newest != null && (installed == null || Updater.isNewer(newest, installed))
 			val status = when {
-				!checked -> if (installed == null) "not installed · checking GitHub…" else "you have $installed · checking GitHub…"
+				!checked -> if (installed == null) "not installed · looking…" else "you have $installed · looking for a newer one…"
 				installed == null && newest != null -> "not installed · newest is $newest"
-				installed == null -> "not installed · couldn't reach GitHub"
+				installed == null -> "not installed · the newest couldn't be looked up"
 				newer -> "you have $installed · $newest is ready"
 				newest == null -> "you have $installed"
 				else -> "you have $installed · up to date"
@@ -973,7 +973,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			}
 			if (newest != null && !newer) choices += "Install ${newest.version} again" to { host.installRelease(newest) }
 			if (choices.isEmpty()) {
-				host.toast(if (checked) "Couldn't reach GitHub (${managed.repo}). Try again in a moment." else "Checking GitHub…")
+				host.toast(if (checked) "The newest ${managed.name} couldn't be looked up. Try again in a moment." else "Looking…")
 				return@action
 			}
 			val title = buildString {

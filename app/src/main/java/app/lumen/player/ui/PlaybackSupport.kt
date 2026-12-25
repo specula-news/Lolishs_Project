@@ -44,6 +44,8 @@ class PlaybackReporter(
 		AppScope.io.launch {
 			runCatching { api.reportPlayback(session, kind, info) }
 				.onFailure { Log.w("PlaybackReporter", "Report $kind failed: ${it.message}") }
+			// The home screen's Continue watching: where you stopped is on the server now.
+			if (kind == "stop") app.lumen.player.util.ForHome.soon()
 		}
 	}
 

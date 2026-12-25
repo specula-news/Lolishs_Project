@@ -141,6 +141,7 @@ class MainActivity : BaseActivity() {
 			return
 		}
 		session = current
+		app.lumen.player.util.ForHome.soon(6_000) // (another profile may have been chosen)
 		cards = Cards(this, prefs, api, session)
 		setContentView(R.layout.activity_main)
 

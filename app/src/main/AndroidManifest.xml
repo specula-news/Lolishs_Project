@@ -18,6 +18,7 @@
 	<queries>
 		<package android:name="app.loltube.tv" />
 		<package android:name="app.loltab.browser" />
+		<package android:name="app.lolhome.tv" />
 	</queries>
 
 	<!-- Runs on Android TV / Google TV / Fire TV, but does not require any of these. -->
@@ -72,6 +73,15 @@
 			android:name=".util.UpdateReceiver"
 			android:exported="false" />
 
+		<!-- LolHome asks what there is to go on with. -->
+		<receiver
+			android:name=".util.ForHomeReceiver"
+			android:exported="true">
+			<intent-filter>
+				<action android:name="app.lolish.action.CONTINUE" />
+			</intent-filter>
+		</receiver>
+
 		<!-- "Sync all my apps now" in LolTube or Loltab: Lolflix syncs its own settings with Li'Server (exposes nothing). -->
 		<receiver
 			android:name=".util.CloudSyncReceiver"
@@ -119,6 +129,13 @@
 				<data android:mimeType="application/x-mpegURL" />
 				<data android:mimeType="application/vnd.apple.mpegurl" />
 				<data android:mimeType="application/octet-stream" />
+			</intent-filter>
+
+			<!-- Going on with a film or episode from LolHome (not for web pages: no BROWSABLE) -->
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:scheme="lolflix" android:host="play" />
 			</intent-filter>
 
 			<!-- Local files and file-manager / content provider URIs -->

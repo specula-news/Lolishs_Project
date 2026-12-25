@@ -7,7 +7,7 @@ import android.content.Intent
 data class ManagedApp(
 	val name: String,
 	val about: String,
-	/** GitHub "owner/repo" whose newest release carries the APK. */
+	/** GitHub "owner/repo" whose newest release carries the APK; "liserver/<project>": only on Li'Server. */
 	val repo: String,
 	val packageName: String,
 ) {
@@ -17,6 +17,12 @@ data class ManagedApp(
 /** Lolish's Manager: the other Lolish apps, installed and kept up to date from their GitHub releases. */
 object AppManager {
 	val APPS = listOf(
+		ManagedApp(
+			name = "LolHome",
+			about = "Home screen for the TV, without ads",
+			repo = "liserver/lolhome",
+			packageName = "app.lolhome.tv",
+		),
 		ManagedApp(
 			name = "LolTube",
 			about = "YouTube for the TV without ads",

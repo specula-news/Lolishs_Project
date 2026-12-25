@@ -67,6 +67,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 - The app checks this GitHub page for new versions and shows what changed before you update.
 - **Older versions** (Settings › Updates & about) reinstalls one of the two previous versions if a new one doesn't suit you.
 - **Lolish's Manager** (Settings › Updates & about) installs and updates our other apps straight from their GitHub releases. For now that's [LolTube](https://github.com/specula-news/loltube), YouTube for the TV without ads. It shows the version you have and the newest one; OK installs, updates or opens it.
+- **LolHome**, our home screen for the TV without ads, is in Lolish's Manager too (from your Li'Server). Lolflix tells it what you were watching and which episode is next; OK there goes straight on.
 
 ---
 

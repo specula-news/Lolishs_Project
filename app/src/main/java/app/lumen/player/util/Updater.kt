@@ -67,6 +67,17 @@ object Updater {
 	 */
 	private fun latestJson(repo: String): Pair<JSONObject, String>? {
 		val server = appContext?.let { UpdateServer.base(it) }
+		if (repo.startsWith("liserver/")) {
+			// only on Li'Server: it has no copy on GitHub
+			if (server == null) throw IOException("Set your Li'Server in Settings first")
+			val c = open("$server/releases/${repo.substringAfter('/')}/latest.json", connectMs = 6_000)
+			try {
+				if (c.responseCode !in 200..299) return null
+				return JSONObject(c.inputStream.bufferedReader().use { it.readText() }) to "Li'Server"
+			} finally {
+				c.disconnect()
+			}
+		}
 		if (server != null) {
 			try {
 				val c = open("$server/gh/repos/$repo/releases/latest", connectMs = 6_000)

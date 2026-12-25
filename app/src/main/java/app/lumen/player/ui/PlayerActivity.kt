@@ -277,7 +277,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			return
 		}
 
-		val itemId = intent.getStringExtra(EXTRA_ITEM_ID)
+		val itemId = intent.getStringExtra(EXTRA_ITEM_ID) ?: app.lumen.player.util.ForHome.itemOf(intent.data)
 		if (itemId != null) {
 			val current = api.session()
 			if (current == null) {
