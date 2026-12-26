@@ -138,6 +138,13 @@ object SubtitleFinder {
 		}
 	}
 
+	/** A subtitle file's bytes as text, whatever it was saved as. */
+	fun text(bytes: ByteArray): String = when {
+		bytes.size > 1 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() -> String(bytes, Charsets.UTF_16LE)
+		bytes.size > 1 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() -> String(bytes, Charsets.UTF_16BE)
+		else -> decode(bytes, null, LANGUAGES.first())
+	}.removePrefix("\uFEFF")
+
 	private fun decode(bytes: ByteArray, declared: String?, language: SubLanguage): String {
 		// UTF-8 when it is valid UTF-8; otherwise what the site says, or the usual Windows set for the language.
 		runCatching {

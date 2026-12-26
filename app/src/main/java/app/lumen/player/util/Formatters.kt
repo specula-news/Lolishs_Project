@@ -63,6 +63,13 @@ object Formatters {
 		map
 	}
 
+	/** "swe", "sv-SE", "scc" as two letters ("sv", "sv", "sr"); null when it says nothing. */
+	fun languageCode(code: String?): String? {
+		val tag = code?.trim()?.lowercase(Locale.US)?.substringBefore('-')?.substringBefore('_') ?: return null
+		if (tag.isEmpty() || tag == "und" || tag == "unknown") return null
+		return if (tag.length == 3) THREE_LETTER[tag] ?: tag else tag
+	}
+
 	fun language(code: String?): String? {
 		if (code.isNullOrBlank() || code == "und" || code == "unknown") return null
 		val tag = code.trim().lowercase(Locale.US).let { if (it.length == 3) THREE_LETTER[it] ?: it else it }

@@ -104,6 +104,28 @@ data class LiAppSettings(val settings: JSONObject?, val saved: Long, val device:
 /** Someone's look and settings shared on Li'Server ([mine]: your own). [saved]: Li'Server's clock, seconds. */
 data class LiSharedCopy(val id: String, val name: String, val saved: Long, val keys: Int, val mine: Boolean)
 
+/** One translated subtitle: its [number] in the file, when, and what it says. */
+data class LiCue(val number: Int, val startMs: Long, val endMs: Long, val text: String, val italic: Boolean, val top: Boolean)
+
+/** Subtitles Li'Server is translating: the [cues] that are new, and how far it is. The rest is asked for from [next]. */
+data class LiTranslation(
+	val id: String,
+	val from: String,
+	/** "waiting", "model" (it gets the language first), "run", "done", "error". */
+	val state: String,
+	val note: String,
+	val message: String,
+	val total: Int,
+	val done: Int,
+	val next: Int,
+	/** The file it was saved as in the film's folder, or "". */
+	val saved: String,
+	val cues: List<LiCue>,
+) {
+	val finished: Boolean get() = state == "done"
+	val failed: Boolean get() = state == "error"
+}
+
 /** Whether you share this app's settings, since when, and under which name. */
 data class LiShareState(val shared: Boolean, val saved: Long, val name: String)
 
@@ -394,6 +416,45 @@ class LiServerApi(private val prefs: Prefs) {
 		return links.optString("unique").takeIf { it.isNotBlank() }
 			?: links.optString("channels").takeIf { it.isNotBlank() }?.let { "$it?unique=1" }
 			?: throw LiServerException(0, null, "Li'Server has no Live TV link")
+	}
+
+	/**
+	 * Auto-translate: gives Li'Server a subtitle to translate to [to] ("en", "sv", "bs"), beginning at [atMs]. [video] is
+	 * where the film is on the server: the finished subtitle is saved there.
+	 */
+	suspend fun translateSubtitles(text: String, format: String, from: String?, to: String, atMs: Long, title: String, video: String?): LiTranslation = translateCall {
+		translation(call("POST", "/api/translate/subtitles", body = JSONObject().put("text", text).put("format", format).put("from", from ?: "").put("to", to)
+			.put("at", atMs.coerceAtLeast(0L)).put("title", title).put("video", video ?: "")))
+	}
+
+	/** What is new since number [since]; [atMs]: where you are watching now, that part comes first. */
+	suspend fun translatedSubtitles(id: String, since: Int, atMs: Long): LiTranslation = translateCall(running = true) {
+		translation(call("GET", "/api/translate/subtitles/$id", mapOf("since" to since.toString(), "at" to atMs.coerceAtLeast(0L).toString())))
+	}
+
+	private fun translation(answer: Any?): LiTranslation {
+		val o = answer as? JSONObject ?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
+		val rows = o.optJSONArray("cues") ?: JSONArray()
+		return LiTranslation(
+			id = o.optString("id"), from = o.optString("from"), state = o.optString("state"), note = o.optString("note"), message = o.optString("message"),
+			total = o.optInt("total"), done = o.optInt("done"), next = o.optInt("next"), saved = o.optString("saved"),
+			cues = (0 until rows.length()).mapNotNull { i ->
+				val c = rows.optJSONArray(i) ?: return@mapNotNull null
+				val flags = c.optInt(4)
+				LiCue(c.optInt(0), c.optLong(1), c.optLong(2), c.optString(3), italic = flags and 1 != 0, top = flags and 2 != 0)
+			},
+		)
+	}
+
+	private inline fun translateCall(running: Boolean = false, block: () -> LiTranslation): LiTranslation = try {
+		block()
+	} catch (e: LiServerException) {
+		throw when {
+			running && e.code == 404 -> e
+			e.code == 404 || e.code == 405 || e.code == 501 || e.error == "Forbidden" -> LiServerException(405, "Old", "Li'Server needs updating (1.6.0 or newer)")
+			e.needsLogin -> LiServerException(e.code, e.error, "Sign in to Li'Server first (Settings › Li'Server)")
+			else -> e
+		}
 	}
 
 	/** Downloads [url] (Li'Server's certificate and sign-in) into [file]. Blocking: call off the main thread. */

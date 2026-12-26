@@ -163,6 +163,11 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
   - Pick a language. 17 are offered and your last choice comes first.
   - Pick a file found on **OpenSubtitles**, **Addic7ed** (TV episodes) or by your Jellyfin server's own subtitle plugins.
   - It turns on straight away, and it's **saved next to the video** on the server (in the video's folder), so it's there next time and for every user. That needs an account that may manage subtitles (an admin can); otherwise it's only used while you watch.
+- **Auto-translate** (experimental): subtitles in **English**, **Swedish** or **Bosnian** when the film has none in that language.
+  - Turn it on in the Subtitles menu or in Settings › Subtitles & audio; it stays on for everything you watch.
+  - Li'Server makes them from the film's own subtitles with small language models that run on the server itself: nothing is sent anywhere. The part you are watching comes first, so they start after a few seconds, with exactly the same timing.
+  - The film's own subtitles stay as they are. The finished file is saved in the film's folder (`<film>.Auto-translated.sv.srt`), so it is made once, for everybody.
+  - Needs Li'Server 1.6.0 or newer, and being signed in to it.
 - Subtitle and audio delay, subtitle size, colour and style.
 
 ### Watching
@@ -240,7 +245,7 @@ What airs today and what is trending, as tiles. Pick one to search for it straig
 | Menu & icons | Icon size, sidebar size and mode, reset the menu items |
 | Playback | Default player, **Picture** (Auto / Fit / Zoom / Stretch), stutter detection, remember the player that works, play the next episode automatically, match frame rate, tunneled playback, seek step, remember subtitle and audio delay per video, VLC passthrough, engine used as external player |
 | Live TV | Playlists (several; for everyone on this TV or only you): add from your phone (QR) or the remote, rename, change the playlist and guide links, share with every Jellyfin user, remove; channels from playlists / Jellyfin / both, **update the guide every day** (or 6 / 12 hours, a week, by hand), Update now, player for Live TV, start with the last channel |
-| Subtitles & audio | Show subtitles, preferred subtitle language, full ASS / SSA styling, size, position, style, colour, preferred audio language |
+| Subtitles & audio | Show subtitles, preferred subtitle language, auto-translate (experimental), full ASS / SSA styling, size, position, style, colour, preferred audio language |
 | Li'Server | Open as TV screen or website, address, username, password (stored encrypted), sign in automatically, page zoom, forget the login |
 | Updates & about | **Check for updates**, check automatically, **Older versions**, **Lolish's Manager** (install / update / open LolTube) |
 

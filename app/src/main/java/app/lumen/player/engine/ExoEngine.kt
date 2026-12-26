@@ -2,7 +2,6 @@ package app.lumen.player.engine
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -36,7 +35,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import app.lumen.player.BuildConfig
@@ -187,6 +185,8 @@ class ExoEngine(
 		view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyScale() }
 		applySubtitleStyle()
 	}
+
+	override val pictureFrame: ViewGroup? get() = playerView?.subtitleView?.parent as? ViewGroup
 
 	override fun load(request: PlayRequest, subtitles: List<ExternalSubtitle>, startPositionMs: Long) {
 		val subtitleConfigurations = subtitles.mapIndexed { index, sub ->
@@ -343,18 +343,7 @@ class ExoEngine(
 
 	override fun applySubtitleStyle() {
 		val view: SubtitleView = playerView?.subtitleView ?: return
-		val foreground = if (prefs.subtitleColor == 1) 0xFFFFE14D.toInt() else Color.WHITE
-		val typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-		val style = when (prefs.subtitleStyle) {
-			1 -> CaptionStyleCompat(foreground, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, Color.BLACK, typeface)
-			2 -> CaptionStyleCompat(foreground, 0xB3000000.toInt(), Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_NONE, Color.BLACK, typeface)
-			else -> CaptionStyleCompat(foreground, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, typeface)
-		}
-		view.setStyle(style)
-		view.setApplyEmbeddedStyles(true)
-		view.setApplyEmbeddedFontSizes(false)
-		view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * prefs.subtitleScale)
-		view.setBottomPaddingFraction(prefs.subtitleBottom)
+		SubtitleLook.apply(view, prefs)
 	}
 
 	// Info -----------------------------------------------------------------------------------------

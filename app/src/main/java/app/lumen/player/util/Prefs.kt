@@ -116,6 +116,11 @@ class Prefs(context: Context) {
 		get() = int("sub_mode", 0)
 		set(value) = putInt("sub_mode", value)
 
+	/** Auto-translate (experimental): the language Li'Server makes subtitles in ("en", "sv", "bs"), or empty for off. */
+	var autoTranslate: String
+		get() = str("auto_translate") ?: ""
+		set(value) = putStr("auto_translate", value)
+
 	/** Player picture: a ScaleMode name (Auto fills the sides without stretching; remembered). */
 	var pictureMode: String?
 		get() = str("player_picture_mode")

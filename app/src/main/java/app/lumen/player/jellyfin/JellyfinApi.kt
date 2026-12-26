@@ -68,6 +68,8 @@ data class ItemMetadata(
 	/** False for an item the server lists but has no file for ("Virtual", no media sources). */
 	val hasFile: Boolean = true,
 	val isFolder: Boolean = false,
+	/** Where the server has the video (its own path); null when it doesn't say. */
+	val filePath: String? = null,
 ) {
 	val isEpisode: Boolean get() = type.equals("Episode", ignoreCase = true)
 	/** A show or a season: something to pick an episode from, not something to stream. */
@@ -543,6 +545,7 @@ class JellyfinApi(private val prefs: Prefs) {
 			hasFile = !json.str("LocationType").equals("Virtual", ignoreCase = true) &&
 				!(json.has("MediaSources") && sources.isEmpty() && !json.optBoolean("IsFolder", false)),
 			isFolder = json.optBoolean("IsFolder", false),
+			filePath = source?.str("Path") ?: json.str("Path"),
 		)
 	}
 
@@ -568,6 +571,25 @@ class JellyfinApi(private val prefs: Prefs) {
 			else -> "srt" // the server converts other text formats on the fly
 		}
 		return "$baseUrl/Videos/$itemId/$mediaSourceId/Subtitles/${sub.index}/Stream.$format"
+	}
+
+	/** A subtitle of a video as SubRip text. One inside the video has to be taken out of it first: that can take a minute. */
+	suspend fun subtitleText(session: Session, itemId: String, mediaSourceId: String, index: Int): String = withContext(Dispatchers.IO) {
+		val connection = open("GET", "${session.baseUrl}/Videos/$itemId/$mediaSourceId/Subtitles/$index/Stream.srt", session.token)
+		connection.readTimeout = 180_000
+		connection.setRequestProperty("Accept", "*/*")
+		try {
+			val code = connection.responseCode
+			if (code !in 200..299) throw ApiException(code, "HTTP $code")
+			connection.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }.removePrefix("\uFEFF")
+		} finally {
+			connection.disconnect()
+		}
+	}
+
+	/** Asks the server to look at a video again, so that it lists a new file next to it. Only an admin may; the server finds it itself later. */
+	suspend fun lookAgain(session: Session, itemId: String) {
+		request("POST", url(session, "/Items/$itemId/Refresh", mapOf("metadataRefreshMode" to "Default", "imageRefreshMode" to "None")), session.token, "{}")
 	}
 
 	fun trickplayTileUrl(session: Session, itemId: String, mediaSourceId: String?, width: Int, index: Int): String {

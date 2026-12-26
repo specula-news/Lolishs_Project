@@ -74,6 +74,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		private val GENERIC_TRACK = Regex("(?i)(track|spår|stream|external|subtitle|audio)?\\s*\\d*|undefined|unknown|und|disable")
 		/** VLC: "Track 2 - [Swedish]". */
 		private val VLC_LANGUAGE = Regex("\\[([^\\]]+)]\\s*$")
+		/** Subtitles that are not the whole film: signs and songs, or somebody talking about it. */
+		private val NOT_ALL = Regex("(?i)forced|signs|songs|comment|karaoke")
 		private val SDH = Regex("(?i)\\b(sdh|cc|hi)\\b")
 		/** libVLC's own names: "Track 3", "Track 3 - [und]". */
 		private val GENERIC_VLC = Regex("(?i)(track|spår)\\s*\\d+(\\s*-\\s*\\[(und|unknown|undefined)?])?")
@@ -121,6 +123,10 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	private var subtitlesForEngine: List<ExternalSubtitle> = emptyList()
 
 	private val handler = Handler(Looper.getMainLooper())
+	private val translate: AutoTranslate by lazy { AutoTranslate(this, lifecycleScope, prefs, translateHost) }
+	/** The film for which you chose something else than the translation (another subtitle, or none). */
+	private var translateOffFor: String? = null
+	private var translateRow: View? = null
 	private var subtitleDelayMs = 0L
 	private var audioDelayMs = 0L
 	private var speed = 1f
@@ -409,6 +415,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 	override fun onDestroy() {
 		handler.removeCallbacksAndMessages(null)
+		translate.release()
 		engine?.listener = null
 		engine?.release()
 		engine = null
@@ -870,6 +877,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 						ExternalSubtitle(Uri.fromFile(file), "${language.english} · ${choice.source}", language.iso3, enabled = true)
 					}
 				}
+				leaveTranslation()
 				subtitlesForEngine = subtitlesForEngine.map { it.copy(enabled = false) } + sub
 				startEngine(engineKind, position)
 				showToast(savedNote)
@@ -925,6 +933,160 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			return ExternalSubtitle(Uri.parse(url), added.title.ifBlank { "${language.english} · server" }, added.language ?: language.iso3, enabled = true)
 		}
 		throw java.io.IOException("the server saved it, it shows up the next time you play this")
+	}
+
+	// Auto-translate (experimental): subtitles in another language, made on Li'Server --------------------
+
+	private fun translateKey(): String = internalItemId ?: if (::request.isInitialized) request.itemKey else ""
+
+	private val translateHost = object : AutoTranslate.Host {
+		override val engine: PlayerEngine? get() = this@PlayerActivity.engine
+		override val subtitleDelayMs: Long get() = this@PlayerActivity.subtitleDelayMs
+		override val playbackSpeed: Float get() = speed
+		override val positionMs: Long get() = this@PlayerActivity.engine?.positionMs?.takeIf { it > 0 } ?: lastKnownPositionMs
+		override suspend fun translationSource(target: TranslateLanguage, tell: (String) -> Unit) = this@PlayerActivity.translationSource(target, tell)
+		override fun showMessage(text: String) {
+			showToast(text)
+			// A new file next to the video: Jellyfin lists it when it has looked again.
+			val meta = metadata
+			val currentSession = session
+			if (translate.state == AutoTranslate.State.READY && translate.status.contains("saved") && meta != null && currentSession != null) {
+				lifecycleScope.launch { runCatching { api.lookAgain(currentSession, meta.itemId) } }
+			}
+		}
+		override fun translationChanged() {
+			if (panelType != PanelType.SUBTITLES) return
+			// Only the line that says how far it is; the rest of the menu stays as it is under your thumb.
+			val row = translateRow
+			val detail = row?.findViewById<TextView>(R.id.row_detail)
+			if (row == null || detail == null || row.getTag(R.id.row_check) != translate.on) refreshPanel(0L)
+			else {
+				detail.text = translate.status
+				detail.visibility = if (translate.status.isBlank()) View.GONE else View.VISIBLE
+			}
+		}
+	}
+
+	/** The film's own subtitle in this language (or one close enough), a real one before one that was translated earlier. */
+	private fun ownSubtitle(language: TranslateLanguage): app.lumen.player.engine.TrackOption? {
+		val current = engine ?: return null
+		val names = language.close.mapNotNull { Formatters.language(it) }
+		return readableNames(current.subtitleTracks(), metadata?.subtitles.orEmpty(), subtitlesForEngine)
+			.filter { track -> track.supported && names.any { track.title.startsWith(it, ignoreCase = true) } && !NOT_ALL.containsMatchIn(track.title + " " + track.detail) }
+			.minByOrNull { if (it.title.contains(AutoTranslate.FILE_MARK, ignoreCase = true) || it.detail.contains(AutoTranslate.FILE_MARK)) 1 else 0 }
+	}
+
+	/** A film starts: its own subtitles in your language, else translated ones (when you turned that on). */
+	private fun autoTranslate() {
+		val language = AutoTranslate.language(prefs.autoTranslate) ?: return
+		val key = translateKey()
+		if (isLive || key.isEmpty() || translateOffFor == key || translate.item == key && translate.state != AutoTranslate.State.OFF) return
+		val own = ownSubtitle(language)
+		if (own != null) {
+			if (!own.selected) engine?.selectSubtitleTrack(own.id)
+			return
+		}
+		translate.start(key, language, byHand = false)
+	}
+
+	/** You chose another subtitle, or none: that counts for this film. */
+	private fun leaveTranslation() {
+		if (prefs.autoTranslate.isEmpty()) return
+		translateOffFor = translateKey()
+		translate.stop(back = false)
+	}
+
+	private fun translateRows(b: PanelBuilder) {
+		b.header("Auto-translate · experimental")
+		b.option("Don’t translate", selected = prefs.autoTranslate.isEmpty()) {
+			prefs.autoTranslate = ""
+			translateOffFor = null
+			translate.stop(back = true)
+			refreshPanel()
+		}
+		translateRow = null
+		AutoTranslate.LANGUAGES.forEach { language ->
+			val chosen = prefs.autoTranslate == language.code
+			val detail = when {
+				!chosen -> null
+				translate.target === language -> translate.status
+				translateOffFor == translateKey() -> "Not for this film: press to turn it on"
+				else -> ownSubtitle(language)?.let { "This film has them: ${it.title}" }
+			}
+			val row = b.option(language.name, detail, selected = chosen) { chooseTranslation(language) }
+			if (chosen) {
+				translateRow = row
+				row.setTag(R.id.row_check, translate.on)
+			}
+		}
+		b.note("Li’Server makes them from the film’s own subtitles, which stay as they are, and saves them in the film’s folder. The language stays on for everything you watch.")
+	}
+
+	private fun chooseTranslation(language: TranslateLanguage) {
+		prefs.autoTranslate = language.code
+		translateOffFor = null
+		val own = ownSubtitle(language)
+		if (own != null) {
+			translate.stop(back = false)
+			engine?.selectSubtitleTrack(own.id)
+			showToast("This film has them: ${own.title}")
+		} else {
+			translate.start(translateKey(), language, byHand = true)
+		}
+		refreshPanel()
+	}
+
+	/** The best subtitle to translate from: English first (or Serbian for Bosnian), the whole film, without sounds in brackets if there is a choice. */
+	private suspend fun translationSource(target: TranslateLanguage, tell: (String) -> Unit): AutoTranslate.Source {
+		val meta = metadata
+		val currentSession = session
+		val title = listOfNotNull(meta?.title ?: request.displayTitle, meta?.subtitle).joinToString("  ")
+		val sourceId = meta?.mediaSourceId
+		if (meta != null && currentSession != null && sourceId != null) {
+			val best = meta.subtitles
+				.filter { it.isText && !it.isForced && !NOT_ALL.containsMatchIn(it.title) && !it.title.contains(AutoTranslate.FILE_MARK) && Formatters.languageCode(it.language) !in target.close }
+				.minWithOrNull(compareBy({ sub ->
+					when (Formatters.languageCode(sub.language)) {
+						"sr" -> if (target.code == "bs") 0 else 3
+						"en" -> 1
+						null -> 4
+						else -> 3
+					}
+				}, { if (SDH.containsMatchIn(it.title)) 1 else 0 }, { if (it.isExternal) 0 else 1 }, { it.index }))
+			if (best != null) {
+				tell("Reading the film’s ${Formatters.language(best.language) ?: "own"} subtitles…")
+				val text = api.subtitleText(currentSession, meta.itemId, sourceId, best.index)
+				return AutoTranslate.Source(text, "srt", best.language, title, meta.filePath)
+			}
+			if (target.code != "en") {
+				tell("No subtitles as text in this film: looking for English ones online…")
+				val text = onlineEnglish(currentSession, meta)
+				if (text != null) return AutoTranslate.Source(text.second, text.first, "eng", title, meta.filePath)
+			}
+			throw AutoTranslate.Stop("this film has no subtitles to translate from")
+		}
+		// A file from the TV, a USB stick or the network: the subtitle file next to it.
+		val file = subtitlesForEngine.firstOrNull { it.uri.scheme in setOf("file", "content", "http", "https") }
+			?: throw AutoTranslate.Stop("there is no subtitle file to translate from")
+		tell("Reading ${file.name ?: "the subtitle file"}…")
+		val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+			if (file.uri.scheme == "http" || file.uri.scheme == "https") java.net.URL(file.uri.toString()).openStream().use { it.readBytes() }
+			else contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
+		} ?: throw AutoTranslate.Stop("the subtitle file can't be read")
+		return AutoTranslate.Source(app.lumen.player.util.SubtitleFinder.text(bytes), file.uri.lastPathSegment?.substringAfterLast('.', "srt") ?: "srt", file.language, title, null)
+	}
+
+	/** The English subtitle that fits this file best, from the free sites: its kind (srt, ass ...) and text. */
+	private suspend fun onlineEnglish(currentSession: Session, meta: ItemMetadata): Pair<String, String>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+		val finder = app.lumen.player.util.SubtitleFinder
+		val english = finder.LANGUAGES.first { it.os == "eng" }
+		val target = runCatching { api.subtitleTarget(currentSession, meta.itemId) }.getOrNull() ?: return@withContext null
+		val found = runCatching { finder.openSubtitles(target, english) }.getOrDefault(emptyList()) + runCatching { finder.gestdown(target, english) }.getOrDefault(emptyList())
+		val words = { text: String -> text.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 1 }.toSet() }
+		val name = words(meta.filePath?.replace('\\', '/')?.substringAfterLast('/').orEmpty())
+		// The same release has the same timing: as many words of the file's name as possible, then the most downloaded.
+		found.sortedWith(compareByDescending<app.lumen.player.util.OnlineSubtitle> { words(it.release).intersect(name).size }.thenBy { it.hearingImpaired }.thenByDescending { it.downloads })
+			.take(3).firstNotNullOfOrNull { choice -> runCatching { choice.format.ifBlank { "srt" } to finder.download(choice, english) }.getOrNull()?.takeIf { it.second.contains("-->") || it.second.contains("Dialogue:") } }
 	}
 
 	// Last episode: when the next one airs ------------------------------------------------------------
@@ -1183,6 +1345,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		engineLabel.text = newEngine.name
 		newEngine.listener = this
 		newEngine.attach(videoContainer)
+		if (translate.item != translateKey()) translate.stop(back = false)
+		translate.attach(newEngine.pictureFrame ?: videoContainer)
 		newEngine.setScaleMode(scaleMode)
 		try {
 			newEngine.load(request, subtitlesForEngine, startPositionMs)
@@ -1254,6 +1418,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	}
 
 	override fun onEngineTracksChanged() {
+		translate.onTracks()
 		refreshBadges()
 	}
 
@@ -1313,6 +1478,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		metadata?.let { loadingTitle.text = it.title }
 		engine?.let { applySyncAndSpeed(it) }
 		refreshBadges()
+		autoTranslate()
 		if (switching) {
 			// Don't throw the controls (and focus) at the user after a switch.
 			switching = false
@@ -2126,6 +2292,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			val extras = listOfNotNull(
 				"Forced".takeIf { (fromServer?.isForced == true || file?.forced == true) && !track.detail.contains("Forced") },
 				(fromServer?.title ?: file?.name)?.let { SDH.find(it)?.value?.uppercase(java.util.Locale.US) },
+				"auto-translated".takeIf { track.detail.contains(AutoTranslate.FILE_MARK) || file?.name?.contains(AutoTranslate.FILE_MARK) == true },
 			)
 			if (extras.isNotEmpty()) name += " (" + extras.joinToString(", ") + ")"
 			// Two "English" tracks: number them so they can be told apart.
@@ -2152,12 +2319,14 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			PanelType.SUBTITLES -> {
 				panelTitle.text = getString(R.string.subtitles)
 				val tracks = readableNames(current.subtitleTracks(), metadata?.subtitles.orEmpty(), subtitlesForEngine)
-				b.option("Off", selected = tracks.none { it.selected }) {
+				b.option("Off", selected = tracks.none { it.selected } && !translate.on) {
+					leaveTranslation()
 					current.selectSubtitleTrack(null)
 					refreshPanel()
 				}
 				tracks.forEach { track ->
-					b.option(track.title, track.detail.ifBlank { null }, track.selected, track.supported) {
+					b.option(track.title, track.detail.ifBlank { null }, track.selected && !translate.on, track.supported) {
+						leaveTranslation()
 						current.selectSubtitleTrack(track.id)
 						refreshPanel()
 					}
@@ -2166,6 +2335,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 					closePanel(showBars = false)
 					downloadSubtitles()
 				}
+				if (!isLive) translateRows(b)
 				b.header("Timing")
 				subtitleDelayStepper(b)
 				b.action("Reset subtitle delay") {
@@ -2297,18 +2467,22 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		b.stepper("Size", value = { "${(prefs.subtitleScale * 100).roundToInt()}%" }) { direction, _ ->
 			prefs.subtitleScale = ((prefs.subtitleScale * 20).roundToInt() + direction).coerceIn(10, 50) / 20f
 			current.applySubtitleStyle()
+			translate.applyStyle()
 		}
 		b.stepper("Position", value = { "${(prefs.subtitleBottom * 100).roundToInt()}%" }) { direction, _ ->
 			prefs.subtitleBottom = ((prefs.subtitleBottom * 50).roundToInt() + direction).coerceIn(0, 20) / 50f
 			current.applySubtitleStyle()
+			translate.applyStyle()
 		}
 		b.stepper("Style", value = { SUBTITLE_STYLES[prefs.subtitleStyle.coerceIn(0, 2)] }) { direction, _ ->
 			prefs.subtitleStyle = (prefs.subtitleStyle + direction + 3) % 3
 			current.applySubtitleStyle()
+			translate.applyStyle()
 		}
 		b.stepper("Colour", value = { if (prefs.subtitleColor == 1) "Yellow" else "White" }) { _, _ ->
 			prefs.subtitleColor = if (prefs.subtitleColor == 1) 0 else 1
 			current.applySubtitleStyle()
+			translate.applyStyle()
 		}
 		if (engineKind == EngineKind.VLC) b.note("VLC applies appearance changes the next time it starts.")
 		else if (prefs.useLibass) b.note("Styled ASS/SSA subtitles keep their own look (rendered by libass).")

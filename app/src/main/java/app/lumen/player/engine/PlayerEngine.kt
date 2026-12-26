@@ -55,6 +55,8 @@ interface PlayerEngine {
 	var listener: EngineListener?
 
 	fun attach(container: ViewGroup)
+	/** Where something can be laid over the picture so that it moves and grows with it; null: over the whole screen. */
+	val pictureFrame: ViewGroup? get() = null
 	fun load(request: PlayRequest, subtitles: List<ExternalSubtitle>, startPositionMs: Long)
 
 	fun play()

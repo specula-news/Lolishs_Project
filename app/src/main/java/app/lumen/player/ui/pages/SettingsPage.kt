@@ -772,6 +772,11 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		b.stepper("Preferred language", value = { languageLabel(prefs.preferredSubtitleLanguage) }) { d, _ ->
 			prefs.preferredSubtitleLanguage = cycleLanguage(prefs.preferredSubtitleLanguage, d)
 		}
+		b.stepper("Auto-translate (experimental)", "Li’Server makes missing subtitles from the film’s others, and saves them with it",
+			value = { app.lumen.player.ui.AutoTranslate.language(prefs.autoTranslate)?.name ?: "Off" }) { d, _ ->
+			val codes = listOf("") + app.lumen.player.ui.AutoTranslate.LANGUAGES.map { it.code }
+			prefs.autoTranslate = codes[(codes.indexOf(prefs.autoTranslate).coerceAtLeast(0) + d + codes.size) % codes.size]
+		}
 		b.toggle("libass for ASS / SSA", "Full anime-style subtitle styling", isOn = { prefs.useLibass }) { prefs.useLibass = it }
 		b.header("How they look")
 		b.stepper("Size", value = { "${(prefs.subtitleScale * 100).roundToInt()}%" }) { d, _ ->
