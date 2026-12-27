@@ -945,6 +945,10 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		override val playbackSpeed: Float get() = speed
 		override val positionMs: Long get() = this@PlayerActivity.engine?.positionMs?.takeIf { it > 0 } ?: lastKnownPositionMs
 		override suspend fun translationSource(target: TranslateLanguage, tell: (String) -> Unit) = this@PlayerActivity.translationSource(target, tell)
+		override suspend fun keepFound(language: TranslateLanguage, source: AutoTranslate.Source): Boolean {
+			val known = app.lumen.player.util.SubtitleFinder.LANGUAGES.firstOrNull { it.english == language.name } ?: return false
+			return saveSubtitleOnServer(known, source.format, source.text, hearingImpaired = false).first
+		}
 		override fun showMessage(text: String) {
 			showToast(text)
 			// A new file next to the video: Jellyfin lists it when it has looked again.
@@ -1019,7 +1023,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				row.setTag(R.id.row_check, translate.on)
 			}
 		}
-		b.note("Li’Server makes them from the film’s own subtitles, which stay as they are, and saves them in the film’s folder. The language stays on for everything you watch.")
+		b.note("Li’Server makes them from the film’s own subtitles, which stay as they are, or from English ones found online, and saves them in the film’s folder. The language stays on for everything you watch.")
 	}
 
 	private fun chooseTranslation(language: TranslateLanguage) {
@@ -1043,8 +1047,13 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		val title = listOfNotNull(meta?.title ?: request.displayTitle, meta?.subtitle).joinToString("  ")
 		val sourceId = meta?.mediaSourceId
 		if (meta != null && currentSession != null && sourceId != null) {
-			val best = meta.subtitles
-				.filter { it.isText && !it.isForced && !NOT_ALL.containsMatchIn(it.title) && !it.title.contains(AutoTranslate.FILE_MARK) && Formatters.languageCode(it.language) !in target.close }
+			val texts = meta.subtitles.filter { it.isText && !it.isForced && !NOT_ALL.containsMatchIn(it.title) && !it.title.contains(AutoTranslate.FILE_MARK) }
+			// The film has them after all, only the player doesn't list them.
+			texts.firstOrNull { Formatters.languageCode(it.language) in target.close }?.let { own ->
+				tell("Reading the film’s ${target.name} subtitles…")
+				return AutoTranslate.Source(api.subtitleText(currentSession, meta.itemId, sourceId, own.index), "srt", own.language, title, meta.filePath, ready = true)
+			}
+			val best = texts
 				.minWithOrNull(compareBy({ sub ->
 					when (Formatters.languageCode(sub.language)) {
 						"sr" -> if (target.code == "bs") 0 else 3
@@ -1058,12 +1067,10 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				val text = api.subtitleText(currentSession, meta.itemId, sourceId, best.index)
 				return AutoTranslate.Source(text, "srt", best.language, title, meta.filePath)
 			}
-			if (target.code != "en") {
-				tell("No subtitles as text in this film: looking for English ones online…")
-				val text = onlineEnglish(currentSession, meta)
-				if (text != null) return AutoTranslate.Source(text.second, text.first, "eng", title, meta.filePath)
-			}
-			throw AutoTranslate.Stop("this film has no subtitles to translate from")
+			tell("No subtitles as text in this film: looking for English ones online…")
+			val english = onlineEnglish(currentSession, meta)
+				?: throw AutoTranslate.Stop("this film has no subtitles, and there are no English ones online")
+			return AutoTranslate.Source(english, "srt", "eng", title, meta.filePath, ready = target.code == "en", found = true)
 		}
 		// A file from the TV, a USB stick or the network: the subtitle file next to it.
 		val file = subtitlesForEngine.firstOrNull { it.uri.scheme in setOf("file", "content", "http", "https") }
@@ -1076,8 +1083,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		return AutoTranslate.Source(app.lumen.player.util.SubtitleFinder.text(bytes), file.uri.lastPathSegment?.substringAfterLast('.', "srt") ?: "srt", file.language, title, null)
 	}
 
-	/** The English subtitle that fits this file best, from the free sites: its kind (srt, ass ...) and text. */
-	private suspend fun onlineEnglish(currentSession: Session, meta: ItemMetadata): Pair<String, String>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+	/** The English subtitle that fits this file best, from the free sites, as SubRip text. */
+	private suspend fun onlineEnglish(currentSession: Session, meta: ItemMetadata): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
 		val finder = app.lumen.player.util.SubtitleFinder
 		val english = finder.LANGUAGES.first { it.os == "eng" }
 		val target = runCatching { api.subtitleTarget(currentSession, meta.itemId) }.getOrNull() ?: return@withContext null
@@ -1086,7 +1093,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		val name = words(meta.filePath?.replace('\\', '/')?.substringAfterLast('/').orEmpty())
 		// The same release has the same timing: as many words of the file's name as possible, then the most downloaded.
 		found.sortedWith(compareByDescending<app.lumen.player.util.OnlineSubtitle> { words(it.release).intersect(name).size }.thenBy { it.hearingImpaired }.thenByDescending { it.downloads })
-			.take(3).firstNotNullOfOrNull { choice -> runCatching { choice.format.ifBlank { "srt" } to finder.download(choice, english) }.getOrNull()?.takeIf { it.second.contains("-->") || it.second.contains("Dialogue:") } }
+			.take(4).firstNotNullOfOrNull { choice -> runCatching { app.lumen.player.util.SubtitleText.clean(finder.download(choice, english)) }.getOrNull()?.takeIf { it.isNotBlank() } }
 	}
 
 	// Last episode: when the next one airs ------------------------------------------------------------

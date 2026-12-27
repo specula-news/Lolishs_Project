@@ -9,6 +9,7 @@ import app.lumen.player.liserver.LiTranslation
 import app.lumen.player.util.Formatters
 import app.lumen.player.util.Prefs
 import app.lumen.player.util.Reports
+import app.lumen.player.util.SubtitleText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -31,12 +32,18 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 		val positionMs: Long
 		/** The best subtitle to translate from; tells what it is doing meanwhile. */
 		suspend fun translationSource(target: TranslateLanguage, tell: (String) -> Unit): Source
+		/** Keeps a subtitle that was found online with the film; false when that isn't allowed. */
+		suspend fun keepFound(language: TranslateLanguage, source: Source): Boolean
 		/** Something changed: the open menu shows it. */
 		fun translationChanged()
 		fun showMessage(text: String)
 	}
 
-	class Source(val text: String, val format: String, val language: String?, val title: String, val video: String?)
+	/**
+	 * What to translate from. [ready]: it is in the language already, so it is shown as it is. [found]: it came from a
+	 * site on the internet, not from the film.
+	 */
+	class Source(val text: String, val format: String, val language: String?, val title: String, val video: String?, val ready: Boolean = false, val found: Boolean = false)
 	class Stop(message: String) : Exception(message)
 
 	enum class State { OFF, WORKING, READY, FAILED }
@@ -80,11 +87,17 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 	}
 
 	private suspend fun run(language: TranslateLanguage, byHand: Boolean) {
-		if (prefs.liServerUrl.isBlank()) throw Stop("Li’Server makes them: set it up first (Settings › Li’Server)")
 		val source = host.translationSource(language) { tell(it) }
+		if (source.ready) return asItIs(language, source)
+		if (prefs.liServerUrl.isBlank()) throw Stop("Li’Server makes them: set it up first (Settings › Li’Server)")
 		tell("Asking Li’Server…")
 		suspend fun begin() = api.translateSubtitles(source.text, source.format, source.language, language.code, host.positionMs, source.title, source.video)
-		var answer: LiTranslation = begin()
+		var answer: LiTranslation = try {
+			begin()
+		} catch (e: LiServerException) {
+			// It turns out to be in this language already (the file didn't say so): nothing to translate.
+			if (e.error == "Same") return asItIs(language, source) else throw e
+		}
 		var next = 0
 		var lost = 0
 		while (true) {
@@ -114,6 +127,23 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 		if (byHand || answer.saved.isNotBlank()) {
 			host.showMessage("${language.name} subtitles ready" + if (answer.saved.isNotBlank()) " · saved in the film’s folder" else "")
 		}
+	}
+
+	/** A subtitle that is in the language already: shown as it is, and kept with the film when it was found online. */
+	private suspend fun asItIs(language: TranslateLanguage, source: Source) {
+		val cues = SubtitleText.parse(source.text)
+		if (cues.isEmpty()) throw Stop("the ${language.name} subtitles that were found can’t be read")
+		layer.add(cues)
+		show()
+		state = State.READY
+		if (!source.found) {
+			tell("The film’s own")
+			return
+		}
+		tell("Found online")
+		val kept = runCatching { host.keepFound(language, source) }.getOrDefault(false)
+		if (kept) tell("Found online  ·  saved with the film")
+		host.showMessage("${language.name} subtitles found online" + if (kept) " · saved with the film" else "")
 	}
 
 	private fun show() {
