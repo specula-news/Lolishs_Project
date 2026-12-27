@@ -111,6 +111,7 @@ data class LiCue(val number: Int, val startMs: Long, val endMs: Long, val text: 
 data class LiTranslation(
 	val id: String,
 	val from: String,
+	val to: String,
 	/** "waiting", "model" (it gets the language first), "run", "done", "error". */
 	val state: String,
 	val note: String,
@@ -427,6 +428,14 @@ class LiServerApi(private val prefs: Prefs) {
 			.put("at", atMs.coerceAtLeast(0L)).put("title", title).put("video", video ?: "")))
 	}
 
+	/**
+	 * Subtitles for a film that has none: Li'Server listens to [video] (where the file is on the server) and writes what is
+	 * said, in the language [to], from [atMs] on. The answer is the same as for a translation, and so is asking for the rest.
+	 */
+	suspend fun subtitlesFromSound(video: String, to: String, atMs: Long, title: String): LiTranslation = translateCall(needs = "1.7.0") {
+		translation(call("POST", "/api/translate/listen", body = JSONObject().put("video", video).put("to", to).put("at", atMs.coerceAtLeast(0L)).put("title", title)))
+	}
+
 	/** What is new since number [since]; [atMs]: where you are watching now, that part comes first. */
 	suspend fun translatedSubtitles(id: String, since: Int, atMs: Long): LiTranslation = translateCall(running = true) {
 		translation(call("GET", "/api/translate/subtitles/$id", mapOf("since" to since.toString(), "at" to atMs.coerceAtLeast(0L).toString())))
@@ -436,7 +445,7 @@ class LiServerApi(private val prefs: Prefs) {
 		val o = answer as? JSONObject ?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
 		val rows = o.optJSONArray("cues") ?: JSONArray()
 		return LiTranslation(
-			id = o.optString("id"), from = o.optString("from"), state = o.optString("state"), note = o.optString("note"), message = o.optString("message"),
+			id = o.optString("id"), from = o.optString("from"), to = o.optString("to"), state = o.optString("state"), note = o.optString("note"), message = o.optString("message"),
 			total = o.optInt("total"), done = o.optInt("done"), next = o.optInt("next"), saved = o.optString("saved"),
 			cues = (0 until rows.length()).mapNotNull { i ->
 				val c = rows.optJSONArray(i) ?: return@mapNotNull null
@@ -446,12 +455,12 @@ class LiServerApi(private val prefs: Prefs) {
 		)
 	}
 
-	private inline fun translateCall(running: Boolean = false, block: () -> LiTranslation): LiTranslation = try {
+	private inline fun translateCall(running: Boolean = false, needs: String = "1.6.0", block: () -> LiTranslation): LiTranslation = try {
 		block()
 	} catch (e: LiServerException) {
 		throw when {
 			running && e.code == 404 -> e
-			e.code == 404 || e.code == 405 || e.code == 501 || e.error == "Forbidden" -> LiServerException(405, "Old", "Li'Server needs updating (1.6.0 or newer)")
+			e.code == 404 || e.code == 405 || e.code == 501 || e.error == "Forbidden" -> LiServerException(405, "Old", "Li'Server needs updating ($needs or newer)")
 			e.needsLogin -> LiServerException(e.code, e.error, "Sign in to Li'Server first (Settings › Li'Server)")
 			else -> e
 		}

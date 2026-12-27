@@ -1023,7 +1023,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				row.setTag(R.id.row_check, translate.on)
 			}
 		}
-		b.note("Li’Server makes them from the film’s own subtitles, which stay as they are, or from English ones found online, and saves them in the film’s folder. The language stays on for everything you watch.")
+		b.note("Li’Server makes them from the film’s own subtitles, which stay as they are, or from English ones found online. A film that has none anywhere: it listens to what is said. They are saved in the film’s folder. The language stays on for everything you watch.")
 	}
 
 	private fun chooseTranslation(language: TranslateLanguage) {
@@ -1068,13 +1068,17 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				return AutoTranslate.Source(text, "srt", best.language, title, meta.filePath)
 			}
 			tell("No subtitles as text in this film: looking for English ones online…")
-			val english = onlineEnglish(currentSession, meta)
-				?: throw AutoTranslate.Stop("this film has no subtitles, and there are no English ones online")
+			// None online either: Li'Server listens to the film and writes them itself.
+			val english = onlineEnglish(currentSession, meta) ?: return AutoTranslate.Source("", "", null, title, meta.filePath, listen = true)
 			return AutoTranslate.Source(english, "srt", "eng", title, meta.filePath, ready = target.code == "en", found = true)
 		}
 		// A file from the TV, a USB stick or the network: the subtitle file next to it.
 		val file = subtitlesForEngine.firstOrNull { it.uri.scheme in setOf("file", "content", "http", "https") }
-			?: throw AutoTranslate.Stop("there is no subtitle file to translate from")
+		if (file == null) {
+			// From a network share, so perhaps from Li'Server's own library (only the path, never the sign-in in the address).
+			val path = request.uri.takeIf { it.scheme == "smb" }?.path ?: throw AutoTranslate.Stop("there is no subtitle file to translate from")
+			return AutoTranslate.Source("", "", null, title, path, listen = true)
+		}
 		tell("Reading ${file.name ?: "the subtitle file"}…")
 		val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
 			if (file.uri.scheme == "http" || file.uri.scheme == "https") java.net.URL(file.uri.toString()).openStream().use { it.readBytes() }

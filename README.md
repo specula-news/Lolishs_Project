@@ -167,6 +167,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
   - Turn it on in the Subtitles menu or in Settings › Subtitles & audio; it stays on for everything you watch.
   - Li'Server makes them from the film's own subtitles with small language models that run on the server itself: nothing is sent anywhere. The part you are watching comes first, so they start after a few seconds, with exactly the same timing.
   - A film with no subtitles at all: English ones are looked for online. Chosen English, they are shown as they are; Swedish and Bosnian are made from them.
+  - None online either: Li'Server (1.7.0 or newer) listens to the film and writes down what is said, from where you are watching. The first lines come after some seconds, the whole film takes a while. Works best with clear speech.
   - The film's own subtitles stay as they are. The finished file is saved in the film's folder (`<film>.Auto-translated.sv.srt`), so it is made once, for everybody.
   - Needs Li'Server 1.6.0 or newer, and being signed in to it.
 - Subtitle and audio delay, subtitle size, colour and style.

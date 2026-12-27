@@ -21,6 +21,7 @@ class TranslateLanguage(val code: String, val name: String, val close: Set<Strin
 
 /**
  * Auto-translate (experimental): the film's own subtitles in another language, made on Li'Server while you watch.
+ * A film without any, also online: Li'Server listens to it and writes down what is said.
  * The part you are watching comes first, so it starts after a moment. The film's own subtitles stay on until then,
  * and stay in the list. When it is finished Li'Server saves it in the film's folder, so it is only made once.
  */
@@ -41,9 +42,9 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 
 	/**
 	 * What to translate from. [ready]: it is in the language already, so it is shown as it is. [found]: it came from a
-	 * site on the internet, not from the film.
+	 * site on the internet, not from the film. [listen]: there is none anywhere, so Li'Server listens to the film.
 	 */
-	class Source(val text: String, val format: String, val language: String?, val title: String, val video: String?, val ready: Boolean = false, val found: Boolean = false)
+	class Source(val text: String, val format: String, val language: String?, val title: String, val video: String?, val ready: Boolean = false, val found: Boolean = false, val listen: Boolean = false)
 	class Stop(message: String) : Exception(message)
 
 	enum class State { OFF, WORKING, READY, FAILED }
@@ -91,7 +92,9 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 		if (source.ready) return asItIs(language, source)
 		if (prefs.liServerUrl.isBlank()) throw Stop("Li’Server makes them: set it up first (Settings › Li’Server)")
 		tell("Asking Li’Server…")
-		suspend fun begin() = api.translateSubtitles(source.text, source.format, source.language, language.code, host.positionMs, source.title, source.video)
+		suspend fun begin() =
+			if (source.listen) api.subtitlesFromSound(source.video.orEmpty(), language.code, host.positionMs, source.title)
+			else api.translateSubtitles(source.text, source.format, source.language, language.code, host.positionMs, source.title, source.video)
 		var answer: LiTranslation = try {
 			begin()
 		} catch (e: LiServerException) {
@@ -104,7 +107,7 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 			layer.add(answer.cues)
 			next = answer.next
 			val from = Formatters.language(answer.from) ?: answer.from
-			tell(when {
+			tell(if (source.listen) heard(answer, from, layer.size) else when {
 				answer.state == "model" -> "Li’Server gets the language: ${answer.note.ifBlank { "a moment" }}"
 				answer.done == 0 -> "Translating from $from…"
 				answer.finished -> "From $from" + if (answer.saved.isNotBlank()) "  ·  saved with the film" else ""
@@ -113,7 +116,7 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 			if (answer.failed) throw Stop(answer.message.ifBlank { "Li’Server couldn’t translate it" })
 			if (!on && layer.size > 0) show()
 			if (answer.finished) break
-			delay(if (next < 60) 350L else 900L)
+			delay(if (next < 60 && !source.listen) 350L else 900L)
 			try {
 				answer = api.translatedSubtitles(answer.id, next, host.positionMs)
 				lost = 0
@@ -127,6 +130,14 @@ internal class AutoTranslate(context: Context, private val scope: CoroutineScope
 		if (byHand || answer.saved.isNotBlank()) {
 			host.showMessage("${language.name} subtitles ready" + if (answer.saved.isNotBlank()) " · saved in the film’s folder" else "")
 		}
+	}
+
+	/** How far Li'Server is with listening to the film. */
+	private fun heard(answer: LiTranslation, from: String, lines: Int): String = when {
+		answer.state == "model" -> "Li’Server gets ready to listen: ${answer.note.ifBlank { "a moment" }}"
+		answer.finished -> "From what is said in the film" + (if (from.isBlank() || answer.from == answer.to) "" else " ($from)") + if (answer.saved.isNotBlank()) "  ·  saved with the film" else ""
+		lines == 0 -> "No subtitles anywhere: Li’Server is listening to the film…"
+		else -> "From what is said in the film  ·  ${answer.done * 100L / answer.total.coerceAtLeast(1)} %"
 	}
 
 	/** A subtitle that is in the language already: shown as it is, and kept with the film when it was found online. */
