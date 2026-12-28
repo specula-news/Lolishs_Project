@@ -4,17 +4,16 @@
 	android:layout_height="match_parent"
 	android:background="?attr/lumenBg">
 
-	<app.lumen.player.ui.CursorLayout
+	<WebView
+		android:id="@+id/web"
+		android:layout_width="match_parent"
+		android:layout_height="match_parent"
+		android:background="?attr/lumenBg" />
+
+	<app.lumen.player.ui.WebPointer
 		android:id="@+id/cursor"
 		android:layout_width="match_parent"
-		android:layout_height="match_parent">
-
-		<WebView
-			android:id="@+id/web"
-			android:layout_width="match_parent"
-			android:layout_height="match_parent"
-			android:background="?attr/lumenBg" />
-	</app.lumen.player.ui.CursorLayout>
+		android:layout_height="match_parent" />
 
 	<ProgressBar
 		android:id="@+id/progress"
@@ -55,6 +54,20 @@
 			android:textColor="?attr/lumenText"
 			android:textSize="15sp" />
 	</LinearLayout>
+
+	<LinearLayout
+		android:id="@+id/bar"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_gravity="bottom|center_horizontal"
+		android:layout_marginBottom="24dp"
+		android:background="@drawable/bg_hud"
+		android:clipChildren="false"
+		android:clipToPadding="false"
+		android:gravity="center_vertical"
+		android:orientation="horizontal"
+		android:padding="14dp"
+		android:visibility="gone" />
 
 	<LinearLayout
 		android:id="@+id/error"

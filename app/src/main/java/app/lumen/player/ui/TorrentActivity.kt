@@ -22,18 +22,33 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.lifecycleScope
 import app.lumen.player.R
+import app.lumen.player.liserver.LiServerApi
 import app.lumen.player.util.Ui
 import app.lumen.player.util.SecureStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
- * Li'Server (torrent search & downloads) inside the app. The remote drives an on-screen pointer,
- * cookies are kept so you stay signed in, and a saved (encrypted) login can sign in automatically.
+ * Li'Server's website inside the app. The remote drives a pointer (the one Loltab has), and holding OK shows a bar with the
+ * page's size. It is signed in as the Li'Server user of whoever uses Lolflix: the same session as the TV screen ([LiServerApi]),
+ * and signing in here counts there too.
  */
 class TorrentActivity : BaseActivity() {
 	private lateinit var web: WebView
-	private lateinit var cursor: CursorLayout
+	private lateinit var cursor: WebPointer
+	private lateinit var bar: LinearLayout
+	private lateinit var sizeText: TextView
+	private lateinit var pointerText: TextView
+	private val li by lazy { LiServerApi(prefs) }
+	/** Off: the arrows jump between the page's links instead. */
+	private var pointerOn = true
+	/** OK is still held after the bar came up: letting go must not press anything. */
+	private var okHeld = false
+	private val sizeScript by lazy { assets.open("page-size.js").bufferedReader().use { it.readText() } }
 	private lateinit var progress: ProgressBar
 	private lateinit var hint: View
 	private lateinit var hintText: TextView
@@ -50,6 +65,9 @@ class TorrentActivity : BaseActivity() {
 		setContentView(R.layout.activity_torrent)
 		web = findViewById(R.id.web)
 		cursor = findViewById(R.id.cursor)
+		cursor.web = web
+		cursor.speed = prefs.liServerPointer / 100f
+		bar = findViewById(R.id.bar)
 		progress = findViewById(R.id.progress)
 		hint = findViewById(R.id.hint)
 		hintText = findViewById(R.id.hint_text)
@@ -85,17 +103,54 @@ class TorrentActivity : BaseActivity() {
 
 		onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
 			override fun handleOnBackPressed() {
-				if (web.canGoBack()) web.goBack() else finish()
+				if (bar.visibility == View.VISIBLE) hideBar() else if (web.canGoBack()) web.goBack() else finish()
 			}
 		})
 
+		buildBar()
 		updateHint()
-		cursor.requestFocus()
-		web.loadUrl(prefs.liServerUrl)
+		web.requestFocus()
+		cursor.poke()
+		// (the page comes up in its size, not first too large)
+		web.alpha = 0f
+		handler.postDelayed({ web.alpha = 1f }, 6_000L)
+		progress.progress = 8
+		lifecycleScope.launch {
+			// Signed in already on the TV screen, or with a login that is saved: the page needn't ask again.
+			if (prefs.liServerCookies[SESSION] == null) keepSession()
+			val who = withTimeoutOrNull(9_000L) { runCatching { li.ensureSession() }.getOrNull() }
+			if (who != null) withTimeoutOrNull(2_000L) { shareSession() }
+			web.loadUrl(prefs.liServerUrl)
+		}
+	}
+
+	/** The page gets the app's own session. */
+	private suspend fun shareSession() {
+		val jar = CookieManager.getInstance()
+		val url = prefs.liServerUrl
+		val secure = if (url.startsWith("https", ignoreCase = true)) "; Secure" else ""
+		for ((name, value) in prefs.liServerCookies) {
+			val done = CompletableDeferred<Unit>()
+			jar.setCookie(url, "$name=$value; Path=/; Max-Age=${90 * 86_400}; HttpOnly; SameSite=Lax$secure") { done.complete(Unit) }
+			done.await()
+		}
+	}
+
+	/** Signed in on the page itself: from now on that counts for the whole app. */
+	private fun keepSession() {
+		val said = CookieManager.getInstance().getCookie(prefs.liServerUrl).orEmpty()
+		val now = said.split(';').associate { it.substringBefore('=').trim() to it.substringAfter('=', "").trim() }.filter { it.key.isNotEmpty() && it.value.isNotEmpty() }
+		val session = now[SESSION] ?: return
+		if (prefs.liServerCookies[SESSION] == session) return
+		prefs.liServerCookies = mapOf(SESSION to session)
+		prefs.liServerCsrf = null
+		prefs.liServerSignedOut = false
 	}
 
 	override fun onPause() {
 		super.onPause()
+		cursor.hideNow()
+		keepSession()
 		CookieManager.getInstance().flush()
 	}
 
@@ -106,23 +161,89 @@ class TorrentActivity : BaseActivity() {
 	}
 
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-		if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) {
-			cursor.cursorEnabled = !cursor.cursorEnabled
-			if (!cursor.cursorEnabled) web.requestFocus() else cursor.requestFocus()
-			updateHint()
+		val down = event.action == KeyEvent.ACTION_DOWN
+		val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+		if (error.visibility == View.VISIBLE) return super.dispatchKeyEvent(event)
+		if (okHeld && ok) {
+			if (!down) okHeld = false
 			return true
 		}
-		if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+		if (down && event.repeatCount == 0 && event.keyCode == KeyEvent.KEYCODE_MENU) {
+			if (bar.visibility == View.VISIBLE) hideBar() else showBar()
+			return true
+		}
+		if (down && event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
 			web.reload()
 			return true
 		}
+		if (bar.visibility == View.VISIBLE) return event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || super.dispatchKeyEvent(event)
+		if (ok && down && event.isLongPress) {
+			okHeld = true
+			showBar()
+			return true
+		}
+		if (pointerOn && cursor.handleKey(event)) return true
 		return super.dispatchKeyEvent(event)
+	}
+
+	// The bar: hold OK (or Menu) -------------------------------------------------------------------------------
+
+	private fun buildBar() {
+		Pills.compact(Pills.create(bar, "Smaller")).setOnClickListener { resize(-5) }
+		sizeText = TextView(this).apply {
+			typeface = Ui.bold(this@TorrentActivity)
+			setTextColor(Ui.color(this@TorrentActivity, R.attr.lumenText))
+			textSize = 15f
+			gravity = android.view.Gravity.CENTER
+			minWidth = Ui.dp(this@TorrentActivity, 58)
+			setPadding(0, 0, Ui.dp(this@TorrentActivity, 12), 0)
+		}
+		bar.addView(sizeText)
+		Pills.compact(Pills.create(bar, "Bigger")).setOnClickListener { resize(5) }
+		pointerText = Pills.compact(Pills.create(bar, "", R.drawable.ic_mouse))
+		pointerText.setOnClickListener {
+			pointerOn = !pointerOn
+			tellBar()
+		}
+		Pills.compact(Pills.create(bar, "Reload", R.drawable.ic_refresh)).setOnClickListener {
+			hideBar()
+			web.reload()
+		}
+		Pills.compact(Pills.create(bar, "Leave Li’Server", R.drawable.ic_back)).apply {
+			(layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+			setOnClickListener { finish() }
+		}
+		tellBar()
+	}
+
+	private fun tellBar() {
+		sizeText.text = "${prefs.liServerSize}%"
+		pointerText.text = if (pointerOn) "Pointer" else "Links"
+	}
+
+	private fun resize(by: Int) {
+		prefs.liServerSize = (prefs.liServerSize + by).coerceIn(40, 150)
+		tellBar()
+		applySize()
+	}
+
+	private fun showBar() {
+		cursor.hideNow()
+		hint.visibility = View.INVISIBLE
+		handler.removeCallbacksAndMessages(HINT_TOKEN)
+		bar.visibility = View.VISIBLE
+		bar.getChildAt(0).requestFocus()
+	}
+
+	private fun hideBar() {
+		bar.visibility = View.GONE
+		web.requestFocus()
+		if (pointerOn) cursor.poke()
 	}
 
 	private fun updateHint() {
 		showHint(
-			if (cursor.cursorEnabled) "Pointer: arrows move · OK clicks · push an edge to scroll · Menu = focus mode"
-			else "Focus mode: arrows jump between links · Menu = pointer mode",
+			"Arrows move the pointer · OK clicks · an edge scrolls · hold OK for the page’s size",
 			6_000L,
 		)
 	}
@@ -136,9 +257,10 @@ class TorrentActivity : BaseActivity() {
 		handler.postAtTime({ hint.animate().alpha(0f).setDuration(400L).start() }, HINT_TOKEN, android.os.SystemClock.uptimeMillis() + durationMs)
 	}
 
-	private fun applyZoom() {
-		val zoom = prefs.liServerZoom.coerceIn(50, 150) / 100.0
-		web.evaluateJavascript("document.documentElement.style.zoom='$zoom';", null)
+	private fun applySize() {
+		web.evaluateJavascript(sizeScript.replace("/*SIZE*/ 100", prefs.liServerSize.toString())) {
+			if (web.alpha < 1f) web.animate().alpha(1f).setStartDelay(60L).setDuration(150L).start()
+		}
 	}
 
 	private fun installLoginHelpers() {
@@ -165,12 +287,13 @@ class TorrentActivity : BaseActivity() {
 		val retry = Pills.create(actions, "Retry", R.drawable.ic_refresh)
 		retry.setOnClickListener {
 			error.visibility = View.GONE
-			cursor.cursorEnabled = true
-			cursor.requestFocus()
+			web.requestFocus()
+			cursor.poke()
 			web.reload()
 		}
 		Pills.create(actions, "Close").setOnClickListener { finish() }
-		cursor.cursorEnabled = false
+		cursor.hideNow()
+		bar.visibility = View.GONE
 		retry.requestFocus()
 	}
 
@@ -179,15 +302,20 @@ class TorrentActivity : BaseActivity() {
 			error.visibility = View.GONE
 		}
 
+		override fun onPageCommitVisible(view: WebView, url: String?) = applySize()
+
 		override fun onPageFinished(view: WebView, url: String?) {
-			applyZoom()
-			if (Uri.parse(url ?: "").host == homeHost) installLoginHelpers()
+			applySize()
+			if (Uri.parse(url ?: "").host == homeHost) {
+				// (the page asks its server first, and shows its sign-in a moment later when that says no)
+				for (after in longArrayOf(400L, 1_500L, 4_000L)) handler.postDelayed({ installLoginHelpers() }, after)
+			}
 			CookieManager.getInstance().flush()
 		}
 
 		override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
 			// Single-page apps change routes without reloading; keep zoom and helpers in place.
-			applyZoom()
+			applySize()
 			if (Uri.parse(url ?: "").host == homeHost) web.evaluateJavascript(CAPTURE_SCRIPT, null)
 		}
 
@@ -245,6 +373,9 @@ class TorrentActivity : BaseActivity() {
 	private companion object {
 		val HINT_TOKEN = Any()
 
+		/** Li'Server's session cookie. */
+		const val SESSION = "li_session"
+
 		/** Watches login forms and reports the entered username/password to the app. */
 		const val CAPTURE_SCRIPT = """
 (function(){
@@ -268,7 +399,8 @@ class TorrentActivity : BaseActivity() {
 		const val AUTO_LOGIN_SCRIPT = """
 (function(u, p){
   var pw = document.querySelector('input[type=password]');
-  if (!pw) return 'nologin';
+  if (!pw || pw.offsetParent === null || window.__lolishTried) return 'nologin';
+  window.__lolishTried = true;
   var inputs = [].slice.call(document.querySelectorAll('input')).filter(function(i){
     return ['password','hidden','checkbox','submit','button','radio'].indexOf(i.type) < 0; });
   function setValue(el, v){

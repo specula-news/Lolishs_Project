@@ -891,8 +891,11 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		b.stepper("Open Li'Server as", "TV screen works with the remote; the website has every feature", value = { if (prefs.liServerUseWebsite) "Website" else "TV screen" }) { _, _ ->
 			appearance { prefs.liServerUseWebsite = !prefs.liServerUseWebsite }
 		}
-		b.stepper("Page zoom", "Make the Li'Server page fit the TV", value = { "${prefs.liServerZoom}%" }) { d, _ ->
-			prefs.liServerZoom = (prefs.liServerZoom + d * 10).coerceIn(50, 150)
+		b.stepper("Size of the website", "Also on the page itself: hold OK there", value = { "${prefs.liServerSize}%" }) { d, _ ->
+			prefs.liServerSize = (prefs.liServerSize + d * 5).coerceIn(40, 150)
+		}
+		b.stepper("Speed of the pointer", "On the website; 100% is the same as in Loltab", value = { "${prefs.liServerPointer}%" }) { d, _ ->
+			prefs.liServerPointer = (prefs.liServerPointer + d * 10).coerceIn(50, 200)
 		}
 		b.header("Sign in")
 		b.action("Address", null, prefs.liServerUrl) {
@@ -920,6 +923,7 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 				prefs.liServerPasswordEncrypted = null
 				prefs.liServerCookies = emptyMap()
 				prefs.liServerCsrf = null
+				prefs.liServerSignedOut = true
 				CookieManager.getInstance().removeAllCookies(null)
 				CookieManager.getInstance().flush()
 				showSection(Section.LISERVER, focusList = true)

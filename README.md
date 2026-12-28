@@ -200,11 +200,10 @@ Li'Server is the Lolish download server: a torrent client with a search engine, 
 
 - **TV screen** (made for the remote): Search, Downloads and Trending, described below.
 - **Website:** the full Li'Server website inside the app.
-  - The remote moves a pointer: the arrows move it, **OK** clicks, and pushing against an edge scrolls.
-  - **Menu** switches between pointer and normal focus.
-  - Page zoom is adjustable.
+  - The remote moves a pointer, as smooth as the one in Loltab: the arrows move it, **OK** clicks, and pushing against an edge scrolls. Up or Down twice, quickly: straight to that edge.
+  - **Hold OK** for a bar with the page's size (smaller, bigger, at once), pointer or links, reload and leave.
 
-**Sign in:** each profile signs in with its own Li'Server account the first time. The login is saved for that profile only, encrypted on the TV, and nobody else on the TV sees it.
+**Sign in:** once, and it counts for the TV screen and the website both. When your user name and password in Lolflix are the same on Li'Server you aren't asked at all (only when both are on the same server). The login is saved for that profile only, encrypted on the TV, and nobody else on the TV sees it.
 
 ### Search
 

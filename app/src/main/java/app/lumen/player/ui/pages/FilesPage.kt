@@ -493,8 +493,19 @@ class FilesPage(host: MainActivity) : Page(host) {
 			shownAt = 0L
 		}
 		loadJob = host.lifecycleScope.launch {
+			// Not seen in this visit, but earlier on this TV: that at once, then brought up to date the same way.
+			val before = if (!l.network || cached != null) cached else withContext(Dispatchers.IO) { FilesStore.lastSeen(host, key) }?.let { names ->
+				val (rows, subs) = convert(l, names.map { NetBrowser.Item(it.trimEnd('/'), it.endsWith('/')) })
+				Listing(rows, subs)
+			}?.takeIf { it.entries.isNotEmpty() }
+			if (before != null && cached == null) {
+				status.text = "Updating…"
+				subtitleNames = before.subs
+				present(l, before.entries, focusName, first = true)
+				shownAt = SystemClock.elapsedRealtime() - started
+			}
 			// A slow share: show what has come so far, while the rest comes in.
-			val partial: ((List<Entry>, List<String>) -> Unit)? = if (l.network && cached == null) fun(items: List<Entry>, subs: List<String>) {
+			val partial: ((List<Entry>, List<String>) -> Unit)? = if (l.network && before == null) fun(items: List<Entry>, subs: List<String>) {
 				if (loc == l && !inScan && items.isNotEmpty()) {
 					subtitleNames = subs
 					present(l, items, focusName, first = shownAt < 0)
@@ -507,7 +518,7 @@ class FilesPage(host: MainActivity) : Page(host) {
 			status.text = ""
 			val error = result.second
 			if (error != null) {
-				if (cached != null && error != LOGIN) {
+				if (before != null && error != LOGIN) {
 					status.text = "Couldn't update this folder"
 					return@launch
 				}
@@ -526,8 +537,8 @@ class FilesPage(host: MainActivity) : Page(host) {
 				return@launch
 			}
 			cache[key] = Listing(result.first, subtitleNames)
-			note(l, result.first.size, took, shownAt, cached != null)
-			if (cached != null && sameListing(cached.entries, result.first)) return@launch
+			note(l, result.first.size, took, shownAt, before != null, how)
+			if (before != null && sameListing(before.entries, result.first)) return@launch
 			present(l, result.first, focusName, first = shownAt < 0)
 		}
 	}
@@ -568,13 +579,16 @@ class FilesPage(host: MainActivity) : Page(host) {
 		return entries.getOrNull(list.getChildAdapterPosition(v))
 	}
 
-	private fun note(l: Loc, count: Int, took: Long, shownAt: Long, fromMemory: Boolean) {
+	/** How the last share was opened, and what each try took (for the report). */
+	private var how = ""
+
+	private fun note(l: Loc, count: Int, took: Long, shownAt: Long, fromMemory: Boolean, how: String) {
 		val where = if (l.network) "share" else "TV"
 		val line = when {
-			fromMemory -> "$where folder ($count) shown at once from memory, updated in $took ms"
+			fromMemory -> "$where folder ($count) shown after $shownAt ms from memory, updated in $took ms"
 			shownAt in 1 until took -> "$where folder ($count) first items after $shownAt ms, all in $took ms"
 			else -> "$where folder ($count) opened in $took ms"
-		}
+		} + if (l.network && how.isNotEmpty()) " [$how]" else ""
 		Log.i("Files", line)
 		timings += line
 		if (timings.size > 60) timings.removeAt(0)
@@ -634,18 +648,41 @@ class FilesPage(host: MainActivity) : Page(host) {
 
 	private suspend fun loadNetwork(l: Loc, partial: ((List<Entry>, List<String>) -> Unit)? = null): Pair<List<Entry>, String?> {
 		val browser = net ?: NetBrowser(host).also { net = it }
-		val playable = FilesStore.playableSmb(host, l.path, l.user, l.domain)
 		val onPartial: ((List<NetBrowser.Item>) -> Unit)? = if (partial == null) null else fun(items: List<NetBrowser.Item>) {
 			val (rows, subs) = convert(l, items)
 			partial(rows, subs)
 		}
-		return when (val r = browser.list(playable, onPartial = onPartial)) {
+		// Without a user name: "Guest" first, that is what Windows takes; nobody at all when that didn't work (see FilesStore.way).
+		val known = FilesStore.way(host, l.host)
+		val ways = when {
+			l.user.isNotBlank() -> listOf(null)
+			known == FilesStore.WAY_OPEN -> listOf(FilesStore.WAY_OPEN, FilesStore.WAY_GUEST)
+			else -> listOf(FilesStore.WAY_GUEST, FilesStore.WAY_OPEN)
+		}
+		var r: NetBrowser.Result = NetBrowser.Result.Failed("")
+		val tries = ArrayList<String>()
+		for (way in ways) {
+			val at = SystemClock.elapsedRealtime()
+			r = browser.list(FilesStore.playableSmb(host, l.path, l.user, l.domain, way), onPartial = onPartial)
+			val took = SystemClock.elapsedRealtime() - at
+			tries += "${way ?: "user"} ${if (r is NetBrowser.Result.Ok) "ok" else if (r is NetBrowser.Result.Login) "refused" else "failed"} $took"
+			if (r is NetBrowser.Result.Ok) {
+				// (an empty answer proves nothing)
+				if (way != null && r.items.isNotEmpty()) FilesStore.setWay(host, l.host, way)
+				if (way == null || r.items.isNotEmpty() || way == known) break
+			}
+			if (took > 12_000L) break // it isn't there at all: the other way won't find it either
+		}
+		how = tries.joinToString()
+		return when (r) {
 			is NetBrowser.Result.Login -> emptyList<Entry>() to LOGIN
 			is NetBrowser.Result.Failed -> emptyList<Entry>() to
 				"Couldn't open ${pathText.text}: ${r.message}.\nCheck that the server is on and the address is right. If the name doesn't work, use the server's IP address (like \\\\192.168.1.10\\Torrent)."
 			is NetBrowser.Result.Ok -> {
 				val (out, subs) = convert(l, r.items)
 				subtitleNames = subs
+				val names = r.items.map { if (it.isDir) it.name + "/" else it.name }
+				withContext(Dispatchers.IO) { FilesStore.saveSeen(host, cacheKey(l), names) }
 				out to null
 			}
 		}

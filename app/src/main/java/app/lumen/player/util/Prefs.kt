@@ -912,12 +912,22 @@ class Prefs(context: Context) {
 		get() = bool(profileKey("liserver_auto_login"), true)
 		set(value) = putBool(profileKey("liserver_auto_login"), value)
 
-	/** Session cookies of the native Li'Server screen (kept across restarts and app updates). */
+	/** Signed out of Li'Server by hand: it isn't signed in again by itself until you do. */
+	var liServerSignedOut: Boolean
+		get() = bool(profileKey("liserver_signed_out"), false)
+		set(value) = putBool(profileKey("liserver_signed_out"), value)
+
+	/** The Lolflix login that was tried at Li'Server and didn't fit (a fingerprint): it isn't tried again. */
+	var liServerTried: String?
+		get() = str(profileKey("liserver_tried"))
+		set(value) = putStr(profileKey("liserver_tried"), value)
+
 	/** What Li'Server was told last about this TV ([ForHome]). */
 	var liServerTv: String?
 		get() = str("liserver_tv")
 		set(value) = putStr("liserver_tv", value)
 
+	/** Li'Server's session, for the TV screen and the website both (kept across restarts and app updates). */
 	var liServerCookies: Map<String, String>
 		get() = runCatching {
 			val o = JSONObject(str(profileKey("liserver_cookies")) ?: "{}")
@@ -934,10 +944,15 @@ class Prefs(context: Context) {
 		get() = bool("liserver_use_website", false)
 		set(value) = putBool("liserver_use_website", value)
 
-	/** Page zoom in percent. */
-	var liServerZoom: Int
-		get() = int("liserver_zoom", 80)
-		set(value) = putInt("liserver_zoom", value)
+	/** How large Li'Server's page is, in percent. (A name of its own: the older "liserver_zoom" had no effect.) */
+	var liServerSize: Int
+		get() = int("liserver_size", 70).coerceIn(40, 150)
+		set(value) = putInt("liserver_size", value)
+
+	/** How fast the pointer goes there, in percent (100 = as in Loltab). */
+	var liServerPointer: Int
+		get() = int("liserver_pointer", 100).coerceIn(50, 200)
+		set(value) = putInt("liserver_pointer", value)
 
 	/** Host names whose (self-signed) certificates the user chose to trust. */
 	var trustedCertHosts: Set<String>

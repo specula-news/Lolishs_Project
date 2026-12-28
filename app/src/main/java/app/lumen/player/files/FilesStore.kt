@@ -162,8 +162,55 @@ object FilesStore {
 		}.apply { isDaemon = true }.start()
 	}
 
-	/** The address VLC opens: each part encoded, and the sign-in when there is one. */
-	fun playableSmb(context: Context, smbPath: String, user: String, domain: String): String {
+	// How a server lets you in without a user name. VLC tries nobody at all first, and "Guest" when that is refused; Windows 11
+	// makes everybody wait two seconds for each try that fails, and VLC does it twice: over four seconds for every first
+	// opening. So what worked is remembered (on this TV), and "Guest" is asked for right away.
+	private const val WAYS = "files_ways"
+	const val WAY_GUEST = "guest"
+	const val WAY_OPEN = "open"
+
+	/** [WAY_GUEST], [WAY_OPEN] (nobody at all), or null when it isn't known yet. */
+	fun way(context: Context, host: String): String? =
+		context.getSharedPreferences(WAYS, Context.MODE_PRIVATE).getString(host.lowercase(Locale.ROOT), null)
+
+	fun setWay(context: Context, host: String, way: String) {
+		if (way(context, host) != way) context.getSharedPreferences(WAYS, Context.MODE_PRIVATE).edit().putString(host.lowercase(Locale.ROOT), way).apply()
+	}
+
+	// Folders on shares as they were last time (names only, on this TV): shown at once while the share is asked -----------
+	private const val MAX_FOLDERS = 60
+	private const val MAX_NAMES = 3_000
+
+	private fun folderFile(context: Context, key: String): java.io.File {
+		val name = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+		return java.io.File(java.io.File(context.noBackupFilesDir, "folders"), "$name.json")
+	}
+
+	/** The names in it, a folder's with "/" at its end. Reads a file: not on the main thread. */
+	fun lastSeen(context: Context, key: String): List<String>? = runCatching {
+		val f = folderFile(context, key)
+		if (!f.exists()) return@runCatching null
+		val a = JSONArray(f.readText())
+		(0 until a.length()).map { a.getString(it) }
+	}.getOrNull()
+
+	fun saveSeen(context: Context, key: String, names: List<String>) {
+		runCatching {
+			val f = folderFile(context, key)
+			if (names.isEmpty() || names.size > MAX_NAMES) {
+				f.delete()
+				return
+			}
+			f.parentFile?.mkdirs()
+			val text = JSONArray(names).toString()
+			if (f.exists() && f.readText() == text) f.setLastModified(System.currentTimeMillis()) else f.writeText(text)
+			val all = f.parentFile?.listFiles().orEmpty()
+			if (all.size > MAX_FOLDERS) all.sortedBy { it.lastModified() }.take(all.size - MAX_FOLDERS).forEach { it.delete() }
+		}
+	}
+
+	/** The address VLC opens: each part encoded, and the sign-in when there is one ([way]: how without one). */
+	fun playableSmb(context: Context, smbPath: String, user: String, domain: String, way: String? = null): String {
 		val rest = smbPath.removePrefix("smb://")
 		val host = rest.substringBefore('/')
 		val path = rest.substringAfter('/', "").split('/').filter { it.isNotEmpty() }.joinToString("/") { Uri.encode(it) }
@@ -171,7 +218,7 @@ object FilesStore {
 			val name = if (domain.isNotBlank()) "$domain;$user" else user
 			val pw = password(context, host, user)
 			Uri.encode(name) + (if (pw.isNotEmpty()) ":" + Uri.encode(pw) else "") + "@"
-		} else ""
+		} else if ((way ?: way(context, host)) == WAY_GUEST) "Guest:@" else ""
 		return "smb://$auth${addressFor(host)}/" + path
 	}
 

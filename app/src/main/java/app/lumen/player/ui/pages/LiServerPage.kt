@@ -427,8 +427,8 @@ class LiServerPage(host: MainActivity) : Page(host) {
 		status.text = "●  signed out"
 		tabsRow.removeAllViews()
 		val form = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-		form.addView(label(message?.let { "$it\n" }.orEmpty() + "Sign in once — the login is saved encrypted on this TV and used again automatically.", 15f))
-		val user = field("Username", host.prefs.liServerUser.orEmpty(), password = false)
+		form.addView(label(message?.let { "$it\n" }.orEmpty() + "Sign in once. From then on ${host.prefs.userName ?: "this user"} in Lolflix is signed in here by itself, on the website too.", 15f))
+		val user = field("Username", (host.prefs.liServerUser ?: host.prefs.userName).orEmpty(), password = false)
 		val pass = field("Password", "", password = true)
 		form.addView(user, LinearLayout.LayoutParams(Ui.dp(host, 420), Ui.dp(host, 50)).apply { topMargin = Ui.dp(host, 16) })
 		form.addView(pass, LinearLayout.LayoutParams(Ui.dp(host, 420), Ui.dp(host, 50)).apply { topMargin = Ui.dp(host, 10) })

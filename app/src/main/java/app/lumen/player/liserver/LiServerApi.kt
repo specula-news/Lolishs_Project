@@ -158,6 +158,8 @@ class LiServerApi(private val prefs: Prefs) {
 		val json = call("GET", "/api/auth/me", relogin = false) as? JSONObject ?: return null
 		if (!json.optBoolean("authenticated", json.has("user"))) return null
 		json.optString("csrf").takeIf { it.isNotBlank() }?.let { prefs.liServerCsrf = it }
+		// (signed in on the website: the app learns here who that is)
+		if (prefs.liServerUser == null) (json.optJSONObject("user")?.optString("username") ?: userName(json))?.takeIf { it.isNotBlank() }?.let { prefs.liServerUser = it }
 		return userName(json) ?: prefs.liServerUser ?: "you"
 	}
 
@@ -166,19 +168,49 @@ class LiServerApi(private val prefs: Prefs) {
 			as? JSONObject ?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
 		json.optString("csrf").takeIf { it.isNotBlank() }?.let { prefs.liServerCsrf = it }
 		prefs.liServerUser = user
+		prefs.liServerSignedOut = false
 		return userName(json) ?: user
 	}
 
 	/** Makes sure there is a live session; signs in with the saved login when needed. */
 	suspend fun ensureSession(): String? {
 		me()?.let { return it }
-		val user = prefs.liServerUser ?: return null
-		val password = SecureStore.decrypt(prefs.liServerPasswordEncrypted) ?: return null
-		return login(user, password)
+		val user = prefs.liServerUser
+		val password = SecureStore.decrypt(prefs.liServerPasswordEncrypted)
+		if (user != null && password != null) return login(user, password)
+		return withLolflixLogin()
+	}
+
+	/**
+	 * The user name and password you use in Lolflix, when they are the same on Li'Server: then nobody is asked. Only when
+	 * Li'Server is on the very server Lolflix signed in to (nobody else gets that password), encrypted, and once: a login
+	 * that didn't fit isn't tried again.
+	 */
+	private suspend fun withLolflixLogin(): String? {
+		if (prefs.liServerSignedOut) return null
+		val account = prefs.activeAccount ?: return null
+		val password = SecureStore.decrypt(account.encryptedPassword)?.takeIf { it.isNotEmpty() } ?: return null
+		val here = runCatching { URL(base) }.getOrNull() ?: return null
+		val there = runCatching { URL(account.serverUrl) }.getOrNull() ?: return null
+		if (here.protocol != "https" || !here.host.equals(there.host, ignoreCase = true)) return null
+		val mark = java.security.MessageDigest.getInstance("SHA-256").digest("$base|${account.userName}|${account.encryptedPassword}".toByteArray())
+			.joinToString("") { "%02x".format(it) }
+		if (prefs.liServerTried == mark) return null
+		return try {
+			login(account.userName, password).also {
+				prefs.liServerPasswordEncrypted = SecureStore.encrypt(password)
+				prefs.liServerAutoLogin = true
+			}
+		} catch (e: LiServerException) {
+			if (e.code != 401) throw e
+			prefs.liServerTried = mark
+			null
+		}
 	}
 
 	suspend fun logout() {
 		runCatching { call("POST", "/api/auth/logout", relogin = false) }
+		prefs.liServerSignedOut = true
 		prefs.liServerCookies = emptyMap()
 		prefs.liServerCsrf = null
 	}
