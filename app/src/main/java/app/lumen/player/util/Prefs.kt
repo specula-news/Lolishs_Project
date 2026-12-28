@@ -913,6 +913,11 @@ class Prefs(context: Context) {
 		set(value) = putBool(profileKey("liserver_auto_login"), value)
 
 	/** Session cookies of the native Li'Server screen (kept across restarts and app updates). */
+	/** What Li'Server was told last about this TV ([ForHome]). */
+	var liServerTv: String?
+		get() = str("liserver_tv")
+		set(value) = putStr("liserver_tv", value)
+
 	var liServerCookies: Map<String, String>
 		get() = runCatching {
 			val o = JSONObject(str(profileKey("liserver_cookies")) ?: "{}")

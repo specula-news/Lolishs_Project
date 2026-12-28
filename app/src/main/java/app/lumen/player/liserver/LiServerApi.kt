@@ -489,6 +489,11 @@ class LiServerApi(private val prefs: Prefs) {
 		)
 	}
 
+	/** {key, name} from LolHome: this TV is mine, so links I share on the phone open on it. */
+	suspend fun thisTv(tv: JSONObject) {
+		call("POST", "/api/send/tv", body = tv)
+	}
+
 	/** Downloads [url] (Li'Server's certificate and sign-in) into [file]. Blocking: call off the main thread. */
 	fun downloadTo(url: String, file: java.io.File) {
 		val connection = open(URL(url))

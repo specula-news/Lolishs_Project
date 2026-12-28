@@ -10,6 +10,7 @@ import app.lumen.player.jellyfin.ItemQuery
 import app.lumen.player.jellyfin.JellyfinApi
 import app.lumen.player.jellyfin.JfItem
 import app.lumen.player.jellyfin.Session
+import app.lumen.player.liserver.LiServerApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,10 +64,24 @@ object ForHome {
 		val session = api.session()
 		val items = if (session == null) JSONArray() else withTimeout(20_000L) { gather(api, session, prefs) }
 		val server = UpdateServer.base(context)
-		context.contentResolver.call(Uri.parse("content://$HOME.next"), "put", null, Bundle().apply {
+		val home = Uri.parse("content://$HOME.next")
+		val said = context.contentResolver.call(home, "put", null, Bundle().apply {
 			putString("json", JSONObject().put("v", 1).put("items", items).toString())
 			if (server != null) putString("server", server)
 		})
+		if (linkTv(prefs, said?.getString("tv"))) context.contentResolver.call(home, "linked", null, null)
+	}
+
+	/**
+	 * [tv] (from LolHome: a key and the TV's name): Li'Server hears that this TV belongs to whoever is signed in there, so what
+	 * they share with Li'Server on the phone opens on it. Said again once a week. True: it was said now.
+	 */
+	private suspend fun linkTv(prefs: Prefs, tv: String?): Boolean {
+		if (tv.isNullOrEmpty() || prefs.liServerUrl.isBlank() || prefs.liServerCookies.isEmpty()) return false
+		val what = "${prefs.liServerUser} ${prefs.liServerUrl} $tv".hashCode().toString() + " " + System.currentTimeMillis() / (7 * 86_400_000L)
+		if (prefs.liServerTv == what) return false
+		return runCatching { LiServerApi(prefs).thisTv(JSONObject(tv)) }.onSuccess { prefs.liServerTv = what }
+			.onFailure { Log.d("ForHome", "this TV: ${it.message}") }.isSuccess
 	}
 
 	private suspend fun gather(api: JellyfinApi, session: Session, prefs: Prefs): JSONArray = coroutineScope {
