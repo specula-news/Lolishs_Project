@@ -178,7 +178,11 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 - **Picture:**
   - **Auto** fills the screen from side to side without stretching. 4:3 and other narrow pictures keep their shape.
   - Fit, Zoom and Stretch are there too.
-- Skip intro and credits.
+- **Skip intro and credits:**
+  - Li'Server finds them by comparing the sound of the season's episodes, no plugin in Jellyfin needed. The first episode of a season takes it a moment (the button comes when it is ready), then the next ones are ready when you start them.
+  - Chapters called "Intro" or "Credits" in the file are used too, also for films.
+  - **Settings › Playback › Skip intros** and **Skip credits**: show a button, by itself, or off. Credits that skip by themselves count down first; **Back** keeps them. The end of a film is never skipped by itself.
+  - Needs Li'Server 1.9.0 or newer, being signed in to it, and at least two episodes of the season.
 - Chapters.
 - **Up next** at the end of an episode.
 - Switches the TV to the film's frame rate (23.976 / 24 / 25 / 50 / 60 Hz).

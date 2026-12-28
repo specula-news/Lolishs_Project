@@ -81,6 +81,15 @@ class Prefs(context: Context) {
 		get() = bool("remember_delays", true)
 		set(value) = putBool("remember_delays", value)
 
+	/** What to do at an intro (or a recap) and at the credits: see [Skips.CHOICES]. */
+	var skipIntros: Int
+		get() = int("skip_intros", Skips.BUTTON).coerceIn(Skips.OFF, Skips.AUTO)
+		set(value) = putInt("skip_intros", value)
+
+	var skipCredits: Int
+		get() = int("skip_credits", Skips.BUTTON).coerceIn(Skips.OFF, Skips.AUTO)
+		set(value) = putInt("skip_credits", value)
+
 	var showStats: Boolean
 		get() = bool("show_stats", false)
 		set(value) = putBool("show_stats", value)
@@ -979,7 +988,7 @@ class Prefs(context: Context) {
 	companion object {
 		/** Settings of the TV that travel with your settings (plus every "ui_…" and "row_…" one). */
 		private val SYNC_TV_KEYS = setOf(
-			"autoplay_next", "seek_step", "remember_delays", "show_stats",
+			"autoplay_next", "skip_intros", "skip_credits", "seek_step", "remember_delays", "show_stats",
 			"sub_scale", "sub_bottom", "sub_style", "sub_color", "sub_mode", "sub_lang", "audio_lang", "sub_download_lang", "player_picture_mode",
 			"live_source", "live_m3u", "live_epg", "live_playlists", "live_defaults_v", "live_guide_hours", "live_player", "live_resume",
 			"live_group", "live_favorites", "liserver_use_website", "liserver_zoom", "home_episode_art", "files_places",

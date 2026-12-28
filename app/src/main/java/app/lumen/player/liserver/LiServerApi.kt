@@ -18,6 +18,9 @@ import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
+/** What Li'Server knows about the intro and the credits of an episode; [working]: it is still looking. */
+class LiSkips(val working: Boolean, val why: String, val segments: List<app.lumen.player.jellyfin.Segment>)
+
 class LiServerException(val code: Int, val error: String?, message: String) : Exception(message) {
 	val needsLogin: Boolean get() = code == 401 || error == "Auth" || error == "CSRF"
 	val untrustedCertificate: Boolean get() = code == CODE_CERT
@@ -464,6 +467,26 @@ class LiServerApi(private val prefs: Prefs) {
 			e.needsLogin -> LiServerException(e.code, e.error, "Sign in to Li'Server first (Settings › Li'Server)")
 			else -> e
 		}
+	}
+
+	/**
+	 * Where the intro and the credits of the episode [video] (its path on the server) are. Li'Server compares the sound of the
+	 * season's episodes, once; ask again while [LiSkips.working]. An error for a Li'Server older than 1.9.0.
+	 */
+	suspend fun skips(video: String, title: String): LiSkips {
+		val o = call("POST", "/api/skip", body = JSONObject().put("video", video).put("title", title)) as? JSONObject
+			?: throw LiServerException(0, null, "Unexpected answer from Li'Server")
+		val rows = o.optJSONArray("segments") ?: JSONArray()
+		return LiSkips(
+			working = o.optString("state") == "work",
+			why = o.optString("why"),
+			segments = (0 until rows.length()).mapNotNull { i ->
+				val s = rows.optJSONObject(i) ?: return@mapNotNull null
+				val start = s.optLong("start", -1L)
+				val end = s.optLong("end", -1L)
+				if (start < 0 || end <= start) null else app.lumen.player.jellyfin.Segment(s.optString("type"), start, end)
+			},
+		)
 	}
 
 	/** Downloads [url] (Li'Server's certificate and sign-in) into [file]. Blocking: call off the main thread. */

@@ -30,6 +30,7 @@ import app.lumen.player.util.Prefs
 import app.lumen.player.util.Release
 import app.lumen.player.util.Updater
 import app.lumen.player.util.SecureStore
+import app.lumen.player.util.Skips
 import app.lumen.player.util.Ui
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -743,6 +744,13 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 		b.toggle("Tunneled playback", "Can smooth 4K HDR on some TVs (ExoPlayer)", isOn = { prefs.tunneling }) { prefs.tunneling = it }
 		b.header("While watching")
 		b.toggle("Play next episode automatically", isOn = { prefs.autoPlayNext }) { prefs.autoPlayNext = it }
+		b.stepper("Skip intros", "Li'Server finds them by the sound, so be signed in to it. The first episode of a season takes it a moment",
+			value = { Skips.CHOICES[prefs.skipIntros] }) { d, _ ->
+			prefs.skipIntros = (prefs.skipIntros + d + 3) % 3
+		}
+		b.stepper("Skip credits", "By itself goes on to the next episode; never at the end of a film", value = { Skips.CHOICES[prefs.skipCredits] }) { d, _ ->
+			prefs.skipCredits = (prefs.skipCredits + d + 3) % 3
+		}
 		b.stepper("Seek step", value = { "${prefs.seekStepSec} s" }) { d, _ ->
 			val index = (SEEK_STEPS.indexOf(prefs.seekStepSec).takeIf { it >= 0 } ?: 1) + d
 			prefs.seekStepSec = SEEK_STEPS[index.coerceIn(0, SEEK_STEPS.lastIndex)]

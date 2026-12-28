@@ -50,6 +50,7 @@ import app.lumen.player.util.Images
 import app.lumen.player.util.Ui
 import app.lumen.player.util.Prefs
 import app.lumen.player.util.Reports
+import app.lumen.player.util.Skips
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,7 +69,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		private const val EXTRA_FILE_VLC = "lolish.file_vlc"
 		/** Live TV: a stream with no picture (or sound) this long makes way for the channel's next one. */
 		private const val LIVE_NO_PICTURE_MS = 12_000L
-		private val SKIPPABLE = setOf("Intro", "Outro", "Recap", "Preview", "Commercial")
+		/** Credits that are skipped "by themselves" give you this long to say no. */
+		private const val CREDITS_COUNTDOWN_MS = 6_000L
 		private val SPEEDS = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
 		/** "Track 3", "Undefined", "External 1"… names that say nothing about the language. */
 		private val GENERIC_TRACK = Regex("(?i)(track|spår|stream|external|subtitle|audio)?\\s*\\d*|undefined|unknown|und|disable")
@@ -150,6 +152,14 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 	private var scrubTargetMs = 0L
 	private var activeSegment: Segment? = null
 	private val dismissedSegments = mutableSetOf<Segment>()
+	/** Skipped by themselves once: going back into one shows the button instead of throwing you out again. */
+	private val autoSkipped = mutableSetOf<Segment>()
+	private var autoSkipAt = 0L
+	/** The intro, the credits, … of this video, from its chapters, Li'Server and Jellyfin (see [Skips]). */
+	private var segments: List<Segment> = emptyList()
+	private var foundSegments: List<Segment> = emptyList()
+	private var skipsJob: kotlinx.coroutines.Job? = null
+	private var skipsNote: String? = null
 
 	// In-app playback (launched from the library rather than by another app)
 	private var internalItemId: String? = null
@@ -532,6 +542,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		}
 		subtitlesForEngine = buildSubtitleList()
 		applyMetadata()
+		findSkips()
 	}
 
 	private fun buildSubtitleList(): List<ExternalSubtitle> {
@@ -563,7 +574,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 			subtitleView.visibility = View.VISIBLE
 		}
 		timeline.chapterMarksMs = meta.chapters.map { it.startMs }
-		timeline.segmentsMs = meta.segments.filter { it.type in SKIPPABLE }.map { it.startMs to it.endMs }
+		updateSegments()
 		btnChapters.visibility = if (meta.chapters.size > 1) View.VISIBLE else View.GONE
 		val currentSession = session
 		val info = meta.trickplay
@@ -606,7 +617,9 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		completed = false
 		finishing = false
 		dismissedSegments.clear()
+		autoSkipped.clear()
 		activeSegment = null
+		foundSegments = emptyList()
 		triedModes.clear()
 		stutter.reset()
 		stutterOffForItem = false
@@ -615,6 +628,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		loadingTitle.text = meta.title
 		subtitleView.visibility = View.GONE
 		applyMetadata()
+		findSkips()
 		if (prefs.rememberDelays) {
 			val (sub, audio) = prefs.delaysFor(itemId)
 			subtitleDelayMs = sub
@@ -1555,23 +1569,126 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 	// Skip intro / credits --------------------------------------------------------------------
 
-	private fun checkSegments(position: Long) {
+	/** What is known now about where the intro and the credits are. */
+	private fun updateSegments() {
 		val meta = metadata ?: return
+		segments = Skips.merge(Skips.fromChapters(meta.chapters, meta.runtimeMs), foundSegments, meta.segments.filter { Skips.isSkippable(it.type) })
+		timeline.segmentsMs = segments.map { it.startMs to it.endMs }
+	}
+
+	/**
+	 * Asks Li'Server where the intro and the credits of this episode are. It finds them by comparing the sound of the season's
+	 * episodes; the first time that takes a moment, so it is asked again until it knows. Nothing is said when it can't.
+	 */
+	private fun findSkips() {
+		skipsJob?.cancel()
+		skipsJob = null
+		skipsNote = null
+		val meta = metadata ?: return
+		val video = meta.filePath
+		if (!meta.isEpisode || video.isNullOrBlank() || prefs.liServerUrl.isBlank()) return
+		if (prefs.skipIntros == Skips.OFF && prefs.skipCredits == Skips.OFF) return
+		val own = Skips.fromChapters(meta.chapters, meta.runtimeMs)
+		if (own.any { it.type == Skips.INTRO } && own.any { it.type == Skips.OUTRO }) return
+		skipsJob = lifecycleScope.launch {
+			kotlinx.coroutines.delay(1_500L)
+			val li = app.lumen.player.liserver.LiServerApi(prefs)
+			val until = SystemClock.elapsedRealtime() + 300_000L
+			var failures = 0
+			while (metadata?.itemId == meta.itemId && SystemClock.elapsedRealtime() < until) {
+				val answer = try {
+					li.skips(video, meta.title)
+				} catch (e: kotlinx.coroutines.CancellationException) {
+					throw e
+				} catch (e: Exception) {
+					val refused = e as? app.lumen.player.liserver.LiServerException
+					skipsNote = when {
+						refused?.needsLogin == true -> "sign in to Li'Server to find the intro"
+						refused?.code == 404 || refused?.code == 405 || refused?.code == 501 -> "Li'Server needs updating (1.9.0 or newer)"
+						else -> e.message
+					}
+					if (refused?.code != app.lumen.player.liserver.LiServerException.CODE_NETWORK || ++failures > 3) return@launch
+					null
+				}
+				if (metadata?.itemId != meta.itemId) return@launch
+				if (answer != null) {
+					val found = answer.segments.filter { Skips.isSkippable(it.type) }
+					skipsNote = if (answer.working) "Li'Server is looking" else answer.why.ifBlank { if (found.isEmpty()) "none in this season" else null }
+					if (found != foundSegments) {
+						foundSegments = found
+						updateSegments()
+					}
+					if (!answer.working) return@launch
+				}
+				kotlinx.coroutines.delay(2_500L)
+			}
+		}
+	}
+
+	/** The setting for this kind of segment. The end of a film is never skipped by itself. */
+	private fun skipChoice(segment: Segment): Int = when {
+		Skips.isIntro(segment.type) -> prefs.skipIntros
+		prefs.skipCredits == Skips.AUTO && metadata?.isEpisode != true -> Skips.BUTTON
+		else -> prefs.skipCredits
+	}
+
+	private fun skipSettings(b: PanelBuilder) {
+		b.stepper("Skip intros", value = { Skips.CHOICES[prefs.skipIntros] }) { direction, _ ->
+			prefs.skipIntros = (prefs.skipIntros + direction + 3) % 3
+			if (skipsJob == null) findSkips()
+		}
+		b.stepper("Skip credits", value = { Skips.CHOICES[prefs.skipCredits] }) { direction, _ ->
+			prefs.skipCredits = (prefs.skipCredits + direction + 3) % 3
+			if (skipsJob == null) findSkips()
+		}
+	}
+
+	private fun checkSegments(position: Long) {
+		if (metadata == null) return
 		if (panelType != null || scrubbing) {
 			// Re-evaluate once the panel closes / the seek lands.
 			activeSegment = null
+			autoSkipAt = 0L
 			hideSkip()
 			return
 		}
-		val segment = meta.segments.firstOrNull {
-			it.type in SKIPPABLE && position >= it.startMs && position < it.endMs - 1_000L
+		val segment = segments.firstOrNull {
+			position >= it.startMs && position < it.endMs - 1_000L && skipChoice(it) != Skips.OFF
 		}
-		if (segment == activeSegment) return
-		activeSegment = segment
-		if (segment == null || segment in dismissedSegments) {
+		if (segment != activeSegment) {
+			activeSegment = segment
+			autoSkipAt = 0L
+			if (segment == null || segment in dismissedSegments) hideSkip() else showSkip(segment)
+		}
+		if (segment != null && segment !in dismissedSegments && segment !in autoSkipped && skipChoice(segment) == Skips.AUTO) skipByItself(segment)
+	}
+
+	/** An intro is skipped at once; the credits after a few seconds in which Back keeps them. */
+	private fun skipByItself(segment: Segment) {
+		val now = SystemClock.elapsedRealtime()
+		if (!firstFrameShown || switching || now - firstFrameAt < 1_000L || engine?.isPlaying != true) return
+		if (Skips.isIntro(segment.type)) {
+			autoSkipped += segment
 			hideSkip()
+			seekEngine(segment.endMs)
+			showToast(if (segment.type == "Recap") "Recap skipped" else "Intro skipped")
+			return
+		}
+		// Nothing comes after the last episode: its credits stay, with the button.
+		if (segmentRunsToEnd(segment) && isInternal && nextEpisodeId == null) return
+		if (controlsVisible) {
+			// You are doing something: wait until you're done.
+			if (autoSkipAt != 0L) skipButton.text = skipLabel(segment)
+			autoSkipAt = 0L
+			return
+		}
+		if (autoSkipAt == 0L) autoSkipAt = now + CREDITS_COUNTDOWN_MS
+		val left = autoSkipAt - now
+		if (left <= 0L) {
+			autoSkipped += segment
+			onSkipClicked()
 		} else {
-			showSkip(segment)
+			skipButton.text = "${skipLabel(segment)}  ·  ${(left + 999L) / 1_000L}"
 		}
 	}
 
@@ -1580,14 +1697,16 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		return segment.endMs >= duration - 20_000L
 	}
 
+	private fun skipLabel(segment: Segment): String = when (segment.type) {
+		"Intro" -> "Skip intro"
+		"Recap" -> "Skip recap"
+		"Preview" -> "Skip preview"
+		"Commercial" -> "Skip ad"
+		else -> if (segmentRunsToEnd(segment) && metadata?.isEpisode == true && (!isInternal || nextEpisodeId != null)) "Next episode" else "Skip credits"
+	}
+
 	private fun showSkip(segment: Segment) {
-		skipButton.text = when (segment.type) {
-			"Intro" -> "Skip intro"
-			"Recap" -> "Skip recap"
-			"Preview" -> "Skip preview"
-			"Commercial" -> "Skip ad"
-			else -> if (segmentRunsToEnd(segment) && metadata?.isEpisode == true) "Next episode" else "Skip credits"
-		}
+		skipButton.text = skipLabel(segment)
 		if (skipButton.visibility != View.VISIBLE) {
 			skipButton.alpha = 0f
 			skipButton.visibility = View.VISIBLE
@@ -1605,7 +1724,16 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		dismissedSegments += segment
 		hideSkip()
 		if (segment.type == "Outro" && segmentRunsToEnd(segment)) {
-			if (isInternal) onPlaybackFinished() else finishWithResult(completed = true)
+			val next = nextEpisodeId
+			if (isInternal && next != null) {
+				// The button said "Next episode": this one is watched, and the next one starts right away.
+				engine?.pause()
+				val duration = currentDurationForResult()
+				reporter?.stop(if (duration > 0) duration else currentPositionForResult())
+				reporter = null
+				hideControls()
+				playNext(next)
+			} else if (isInternal) onPlaybackFinished() else finishWithResult(completed = true)
 		} else {
 			seekEngine(segment.endMs)
 		}
@@ -2436,6 +2564,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 				b.action("Player", mode.label) {
 					openPanel(PanelType.PLAYER)
 				}
+				if (metadata?.isEpisode == true || segments.isNotEmpty()) skipSettings(b)
 				b.toggle("Stats overlay", isOn = { prefs.showStats }) {
 					prefs.showStats = it
 					updateStats()
@@ -2546,6 +2675,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		lines += "Sync" to "subs ${Formatters.delay(subtitleDelayMs)} · audio ${Formatters.delay(audioDelayMs)}"
 		currentDisplayLine()?.let { lines += "Display" to it }
 		metadata?.let { lines += "Jellyfin" to "linked · ${it.chapters.size} chapters · ${it.segments.size} segments" }
+		val skips = segments.map { "${it.type} ${Formatters.time(it.startMs)}–${Formatters.time(it.endMs)}" } + listOfNotNull(skipsNote)
+		if (skips.isNotEmpty()) lines += "Skip" to skips.joinToString(" · ")
 		val sensitivity = listOf("off", "normal", "sensitive")[prefs.stutterDetection.coerceIn(0, 2)]
 		lines += "Stutter" to "$sensitivity · ${stutter.lastSummary.ifBlank { "measuring…" }}"
 		statsView.text = lines.joinToString("\n") { (key, value) -> key.padEnd(14) + value }
