@@ -599,19 +599,25 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 	// In-app playback: modes (players), switching, up next ------------------------------------
 
+	/** Counts up with each film that is started: an answer about the one before comes too late. */
+	private var starting = 0
+
 	private suspend fun startInternal(itemId: String, startMsArg: Long, requested: PlayerMode?) {
 		val currentSession = session ?: return
+		val mine = ++starting
 		loading.visibility = View.VISIBLE
 		errorCard.visibility = View.GONE
 		val meta = runCatching { api.item(currentSession, itemId, null) }.getOrElse {
-			showFatal("Couldn’t load this video: ${it.message}")
+			if (mine == starting) showFatal("Couldn’t load this video: ${it.message}")
 			return
 		}
+		if (mine != starting) return // (another one was chosen meanwhile)
 		if (meta.isShowOrSeason) {
 			// A show (or season) came here instead of an episode: play the right episode of it.
 			val seriesId = if (meta.type.equals("Season", ignoreCase = true)) meta.seriesId ?: itemId else itemId
 			val seasonId = itemId.takeIf { meta.type.equals("Season", ignoreCase = true) }
 			val episode = runCatching { api.episodeToPlay(currentSession, seriesId, seasonId) }.getOrNull()
+			if (mine != starting) return
 			if (episode == null || episode.id == itemId) {
 				showFatal("No episode of ${meta.title} is on the server yet.")
 				return
@@ -671,9 +677,10 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		var sourceId = mediaSourceId
 		if (newMode.isTranscode) {
 			val info = runCatching { api.transcode(currentSession, itemId, mediaSourceId, newMode.bitrate, positionMs) }.getOrElse {
-				showError("The server couldn’t transcode this video (${it.message}).", positionMs)
+				if (internalItemId == itemId) showError("The server couldn’t transcode this video (${it.message}).", positionMs)
 				return
 			}
+			if (internalItemId != itemId) return // (another one was chosen meanwhile)
 			url = info.url
 			playSessionId = info.playSessionId
 			sourceId = info.mediaSourceId ?: mediaSourceId
