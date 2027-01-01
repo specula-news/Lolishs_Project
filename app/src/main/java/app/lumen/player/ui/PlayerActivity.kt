@@ -44,6 +44,7 @@ import app.lumen.player.jellyfin.ItemMetadata
 import app.lumen.player.jellyfin.JellyfinApi
 import app.lumen.player.jellyfin.Segment
 import app.lumen.player.jellyfin.Session
+import app.lumen.player.phone.PhoneLink
 import app.lumen.player.util.DisplayModeHelper
 import app.lumen.player.util.Formatters
 import app.lumen.player.util.Images
@@ -54,10 +55,12 @@ import app.lumen.player.util.Skips
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Date
 import kotlin.math.roundToInt
 
-class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listener {
+class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listener, PhoneLink.Player {
 
 	companion object {
 		private const val EXTRA_ITEM_ID = "lolish.item_id"
@@ -82,6 +85,8 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		/** libVLC's own names: "Track 3", "Track 3 - [und]". */
 		private val GENERIC_VLC = Regex("(?i)(track|spår)\\s*\\d+(\\s*-\\s*\\[(und|unknown|undefined)?])?")
 		private val SUBTITLE_STYLES = listOf("Outline", "Drop shadow", "Background box")
+		/** For the phone: the subtitles that Li'Server translates. */
+		private const val TRANSLATED = "translated"
 		private val SUBTITLE_INDEX = Regex("/Subtitles/(\\d+)/", RegexOption.IGNORE_CASE)
 
 		/** Plays a Jellyfin item inside the app. [startMs] -1 resumes where you left off. */
@@ -418,8 +423,14 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		return true
 	}
 
+	override fun onStart() {
+		super.onStart()
+		PhoneLink.here(this)
+	}
+
 	override fun onStop() {
 		super.onStop()
+		PhoneLink.gone(this)
 		if (!isFinishing) engine?.pause()
 	}
 
@@ -610,6 +621,9 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		}
 		internalItemId = itemId
 		metadata = meta
+		// (Of the one before: closed before the first picture, this one would be saved as stopped there.)
+		lastKnownPositionMs = 0L
+		lastKnownDurationMs = 0L
 		lastEpisodeChecked = false
 		findNextEpisode(currentSession, meta, itemId)
 		airCard?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -1202,6 +1216,7 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 
 	private fun showUpNext(next: app.lumen.player.jellyfin.JfItem) {
 		val currentSession = session ?: return
+		upNextId = next.id
 		hideControls()
 		upNext.visibility = View.VISIBLE
 		findViewById<TextView>(R.id.up_next_title).text = listOfNotNull(next.episodeCode, next.name).joinToString("  —  ")
@@ -1249,11 +1264,113 @@ class PlayerActivity : ComponentActivity(), EngineListener, TimelineView.Listene
 		playNext(id)
 	}
 
-	private fun playNext(itemId: String) {
+	private fun playNext(itemId: String, startMs: Long = -1L) {
 		upNextJob?.cancel()
 		upNext.visibility = View.GONE
 		saveDelays()
-		lifecycleScope.launch { startInternal(itemId, -1L, null) }
+		lifecycleScope.launch { startInternal(itemId, startMs, null) }
+	}
+
+	// From the phone ([PhoneLink]): Lolflix there is the remote ---------------------------------------------
+
+	private var upNextId: String? = null
+	/** What the phone asked for, until its film is there. */
+	private var phoneWants: String? = null
+
+	override fun phoneState(): JSONObject {
+		val o = JSONObject()
+		if (finishing) return o
+		val current = engine
+		val waits = errorCard.visibility != View.VISIBLE && upNext.visibility != View.VISIBLE && (loading.visibility == View.VISIBLE || firstFrameShown && current?.isBuffering == true)
+		o.put("id", JellyfinApi.normalizeId(phoneWants ?: internalItemId) ?: return o.put("title", if (::request.isInitialized) request.displayTitle else ""))
+		val at = if (phoneWants != null) 0L else if (firstFrameShown) currentPositionForResult() else if (::request.isInitialized) request.startPositionMs else 0L
+		o.put("pos", at).put("len", if (phoneWants == null) currentDurationForResult().takeIf { it > 0 } ?: metadata?.runtimeMs ?: 0L else 0L)
+		o.put("playing", current?.isPlaying == true).put("loading", waits || phoneWants != null)
+		o.put("next", nextEpisodeId != null || upNext.visibility == View.VISIBLE)
+		if (errorCard.visibility == View.VISIBLE) o.put("error", errorMessage.text.toString().take(200))
+		return o
+	}
+
+	override fun phoneTracks(): JSONObject {
+		val current = engine
+		fun list(all: List<app.lumen.player.engine.TrackOption>) = JSONArray().apply {
+			all.filter { it.supported }.take(60).forEach { put(JSONObject().put("id", it.id).put("name", it.title.take(80)).put("on", it.selected)) }
+		}
+		if (current == null || !firstFrameShown) return JSONObject().put("audio", JSONArray()).put("subs", JSONArray())
+		val subs = list(readableNames(current.subtitleTracks(), metadata?.subtitles.orEmpty(), subtitlesForEngine))
+		if (translate.on) {
+			for (i in 0 until subs.length()) subs.getJSONObject(i).put("on", false)
+			subs.put(JSONObject().put("id", TRANSLATED).put("name", "${translate.target?.name ?: "Your language"}, translated").put("on", true))
+		}
+		return JSONObject().put("audio", list(readableNames(current.audioTracks(), emptyList()))).put("subs", subs)
+	}
+
+	override fun phoneDoes(what: String, o: JSONObject): Boolean {
+		val current = engine
+		when (what) {
+			"play" -> {
+				val id = o.optString("id")
+				if (!isInternal || finishing) return false
+				val at = o.optLong("at", -1L)
+				if (JellyfinApi.normalizeId(id) != JellyfinApi.normalizeId(internalItemId) || errorCard.visibility == View.VISIBLE || upNext.visibility == View.VISIBLE) phonePlays(id, at)
+				else if (firstFrameShown) {
+					// The one that is on already.
+					if (at >= 0) phoneDoes("seek", JSONObject().put("to", at))
+					if (current?.isPlaying == false) current.play()
+				}
+			}
+			"pause" -> if (current?.isPlaying == true) togglePlayPause()
+			"resume" -> if (upNext.visibility == View.VISIBLE) upNextId?.let { playNext(it) } else if (current != null && !current.isPlaying) togglePlayPause()
+			"seek" -> {
+				if (current == null || !firstFrameShown) return true
+				cancelScrub()
+				val duration = current.durationMs
+				val target = o.optLong("to").coerceIn(0L, if (duration > 2_000L) duration - 1_000L else Long.MAX_VALUE)
+				seekEngine(target)
+				timeline.positionMs = target
+				if (panelType == null && upNext.visibility != View.VISIBLE && promptCard.visibility != View.VISIBLE) showSeekBar()
+				handler.postDelayed({ reportProgress() }, 1_500L)
+			}
+			"next" -> if (upNext.visibility == View.VISIBLE) upNextId?.let { playNext(it) } else playNextEpisodeNow()
+			"stop" -> finishWithResult(completed = false)
+			"audio" -> current?.audioTracks()?.firstOrNull { it.id == o.optString("id") }?.let { current.selectAudioTrack(it.id) }
+			"subtitle" -> {
+				val id = o.optString("id")
+				if (id == TRANSLATED) return true
+				if (current == null || id.isNotEmpty() && current.subtitleTracks().none { it.id == id }) return true
+				leaveTranslation()
+				current.selectSubtitleTrack(id.ifEmpty { null })
+			}
+		}
+		return true
+	}
+
+	/** Another film, in this player. The one before is saved where it was. */
+	private fun phonePlays(id: String, startMs: Long) {
+		phoneWants = id
+		reporter?.stop(currentPositionForResult())
+		reporter = null
+		internalItemId = id
+		skipsJob?.cancel()
+		hidePrompt()
+		if (panelType != null) closePanel(showBars = false)
+		cancelScrub()
+		hideControls()
+		hideSkip()
+		engine?.pause()
+		errorCard.visibility = View.GONE
+		loadingTitle.text = getString(R.string.loading)
+		loading.visibility = View.VISIBLE
+		upNextJob?.cancel()
+		upNext.visibility = View.GONE
+		saveDelays()
+		lifecycleScope.launch {
+			try {
+				startInternal(id, startMs, null)
+			} finally {
+				if (phoneWants == id) phoneWants = null
+			}
+		}
 	}
 
 	private fun showFatal(message: String) {

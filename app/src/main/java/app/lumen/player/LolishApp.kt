@@ -10,6 +10,7 @@ class LolishApp : Application() {
 		super.onCreate()
 		app.lumen.player.util.Updater.init(this)
 		app.lumen.player.util.ForHome.init(this)
+		app.lumen.player.phone.PhoneLink.init(this)
 		// Li'Server: which version runs on this TV, and whether it is open right now
 		registerActivityLifecycleCallbacks(app.lumen.player.util.InUse { open -> app.lumen.player.util.Reports.hello(this, open) })
 		val previous = Thread.getDefaultUncaughtExceptionHandler()

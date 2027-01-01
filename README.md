@@ -56,6 +56,7 @@ It is set up for the Lolish server (`http://lolish.no-ip.com:8096`), but works w
 
 - **Servers:** the Lolish server is already filled in. Use **Servers** to switch to another server or add one.
   - Typing just the address is enough, for example `lolish.no-ip.com`. The app tries https and http on the usual Jellyfin ports and uses the one that answers.
+- **Cast from your phone:** choose this TV with the Cast button of Lolflix on the phone. The film plays here, in Lolflix itself, and the phone is the remote: pause, seek, next episode, subtitles, language, volume. Lolflix has to be open, or LolHome on the TV (it opens Lolflix by itself). Only on your own network; off: *Settings › Playback › Play from the phone*.
 - **Who's watching?** Pick your profile, use **Quick Connect** (approve the code from your phone or computer), or type your username and password.
 - **Several people on one TV:** everyone signed in on the TV gets a profile picture on the start screen. Each profile keeps its own:
   - theme, menu, icons and sizes

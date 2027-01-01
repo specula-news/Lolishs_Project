@@ -174,6 +174,9 @@ class JellyfinApi(private val prefs: Prefs) {
 		return json.str("ServerName") ?: "Jellyfin"
 	}
 
+	/** Which server it is, whatever address it is reached by. */
+	suspend fun serverId(baseUrl: String): String = JSONObject(request("GET", "$baseUrl/System/Info/Public", null)).str("Id") ?: ""
+
 	suspend fun publicUsers(baseUrl: String): List<PublicUser> {
 		val array = JSONArray(request("GET", "$baseUrl/Users/Public", null).ifBlank { "[]" }.let { if (it == "{}") "[]" else it })
 		return array.objects().mapNotNull { user ->

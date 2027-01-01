@@ -755,6 +755,10 @@ class SettingsPage(host: MainActivity, private val scrollToAccount: Boolean = fa
 			val index = (SEEK_STEPS.indexOf(prefs.seekStepSec).takeIf { it >= 0 } ?: 1) + d
 			prefs.seekStepSec = SEEK_STEPS[index.coerceIn(0, SEEK_STEPS.lastIndex)]
 		}
+		b.toggle("Play from the phone", "The Cast button of Lolflix on your phone finds this TV, and the phone is its remote", isOn = { prefs.fromPhone }) {
+			prefs.fromPhone = it
+			app.lumen.player.phone.PhoneLink.changed()
+		}
 		b.toggle("Remember sync per video", "Subtitle / audio delay", isOn = { prefs.rememberDelays }) { prefs.rememberDelays = it }
 		b.header("Sound and other apps")
 		b.toggle("VLC passthrough", "Dolby / DTS bitstream to the receiver with VLC", isOn = { prefs.vlcPassthrough }) {

@@ -927,6 +927,11 @@ class Prefs(context: Context) {
 		get() = str("liserver_tv")
 		set(value) = putStr("liserver_tv", value)
 
+	/** Lolflix on a phone may find this TV and play films here ([app.lumen.player.phone.PhoneLink]). This TV only. */
+	var fromPhone: Boolean
+		get() = bool("from_phone", true)
+		set(value) = putBool("from_phone", value)
+
 	/** Li'Server's session, for the TV screen and the website both (kept across restarts and app updates). */
 	var liServerCookies: Map<String, String>
 		get() = runCatching {
