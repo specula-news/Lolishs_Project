@@ -105,7 +105,7 @@ class Cards(
 			"Series" -> "SERIES"
 			"Movie" -> "FILM"
 			"Episode" -> item.episodeCode ?: "EPISODE"
-			"Season" -> "SEASON"
+			"Season" -> if (item.seriesName != null) item.name.uppercase(Locale.getDefault()) else "SEASON"
 			"BoxSet" -> "COLLECTION"
 			else -> item.type?.uppercase(Locale.getDefault()) ?: ""
 		}
@@ -127,13 +127,14 @@ class Cards(
 		val rating = view.findViewById<TextView>(R.id.card_rating)
 		val progress = view.findViewById<ProgressBar>(R.id.card_progress)
 
-		fallback.text = item.seriesName?.takeIf { item.type == "Episode" } ?: item.name
+		fallback.text = item.seriesName?.takeIf { item.type == "Episode" || item.type == "Season" } ?: item.name
 		val url = when {
 			style == CardStyle.POSTER -> api.posterUrl(session, item, width.coerceAtMost(500))
 			showArt -> api.showThumbUrl(session, item, width.coerceAtMost(720))
 			else -> api.thumbUrl(session, item, width.coerceAtMost(720))
 		}
-		Images.load(image, url)
+		// (A season's own poster that the server can't give: the show's.)
+		Images.load(image, url, instead = if (style == CardStyle.POSTER) api.showPosterUrl(session, item, width.coerceAtMost(500)) else null)
 
 		view.findViewById<TextView>(R.id.card_title).text = titleFor(item, style)
 		view.findViewById<TextView>(R.id.card_subtitle).text = subtitleFor(item, style)
@@ -171,7 +172,7 @@ class Cards(
 
 	private fun titleFor(item: JfItem, style: CardStyle): String = when {
 		item.type == "Episode" && style == CardStyle.POSTER -> item.seriesName ?: item.name
-		item.type == "Episode" -> item.name
+		item.type == "Season" -> item.seriesName ?: item.name // ("Series 3" alone says nothing: its number is over it)
 		else -> item.name
 	}
 
@@ -179,7 +180,7 @@ class Cards(
 		"Episode" -> listOfNotNull(item.episodeCode, item.seriesName.takeIf { style == CardStyle.THUMB })
 			.joinToString("  ·  ")
 		"Series" -> listOfNotNull(item.year?.toString(), item.status?.takeIf { it == "Continuing" }?.let { "Ongoing" }).joinToString("  ·  ")
-		"Season" -> if (item.childCount > 0) "${item.childCount} episodes" else ""
+		"Season" -> if (item.childCount > 0) "${item.childCount} ${if (item.childCount == 1) "episode" else "episodes"}" else ""
 		else -> listOfNotNull(item.year?.toString(), item.officialRating).joinToString("  ·  ")
 	}
 

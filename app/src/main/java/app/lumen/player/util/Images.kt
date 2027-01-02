@@ -46,9 +46,9 @@ object Images {
 
 	/**
 	 * Loads [url] into [view]. The view's previous image is cleared immediately so recycled
-	 * cards never flash the wrong poster.
+	 * cards never flash the wrong poster. [instead]: shown when [url] can't be loaded.
 	 */
-	fun load(view: ImageView, url: String?, fade: Boolean = true, onLoaded: ((Bitmap?) -> Unit)? = null) {
+	fun load(view: ImageView, url: String?, fade: Boolean = true, instead: String? = null, onLoaded: ((Bitmap?) -> Unit)? = null) {
 		view.setTag(R.id.tag_image_url, url)
 		if (url.isNullOrBlank()) {
 			view.setImageDrawable(null)
@@ -63,10 +63,10 @@ object Images {
 		}
 		view.setImageDrawable(null)
 		executor.execute {
-			val bitmap = runCatching { fromDisk(url) ?: download(url) }
-				.onFailure { Log.d("Images", "Failed $url: ${it.message}") }
-				.getOrNull()
-			if (bitmap != null) memory.put(url, bitmap)
+			fun get(from: String): Bitmap? = runCatching { memory.get(from) ?: fromDisk(from) ?: download(from) }
+				.onFailure { Log.d("Images", "Failed $from: ${it.message}") }
+				.getOrNull()?.also { memory.put(from, it) }
+			val bitmap = get(url) ?: instead?.takeIf { it != url }?.let { get(it) }
 			main.post {
 				if (view.getTag(R.id.tag_image_url) != url) return@post
 				view.setImageBitmap(bitmap)

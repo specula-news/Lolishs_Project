@@ -416,10 +416,18 @@ class JellyfinApi(private val prefs: Prefs) {
 		return "${session.baseUrl}/Items/$itemId/$path?maxWidth=$maxWidth&quality=90&tag=$tag"
 	}
 
-	/** Portrait poster; episodes use their series poster. */
+	/** Portrait poster; episodes use their series poster, and so does a season that has none of its own (a new one, mostly). */
 	fun posterUrl(session: Session, item: JfItem, maxWidth: Int): String? = when {
 		item.type == "Episode" && item.seriesPrimaryTag != null -> imageUrl(session, item.seriesId, "Primary", item.seriesPrimaryTag, maxWidth)
-		else -> imageUrl(session, item.id, "Primary", item.primaryTag, maxWidth)
+		else -> imageUrl(session, item.id, "Primary", item.primaryTag, maxWidth) ?: showPosterUrl(session, item, maxWidth)
+	}
+
+	/** The poster of the show an episode or a season belongs to, else null. */
+	fun showPosterUrl(session: Session, item: JfItem, maxWidth: Int): String? {
+		val show = item.seriesId
+		if (item.type != "Episode" && item.type != "Season" || show.isNullOrBlank()) return null
+		// (The server finds the picture without its tag too; not every answer has the show's.)
+		return imageUrl(session, show, "Primary", item.seriesPrimaryTag, maxWidth) ?: "${session.baseUrl}/Items/$show/Images/Primary?maxWidth=$maxWidth&quality=90"
 	}
 
 	/** 16:9 artwork for landscape cards. */
